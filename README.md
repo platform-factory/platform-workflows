@@ -5,6 +5,12 @@
 and scans the image before publishing it to Artifact Registry. Only a push to
 `main` in that repository can run either job. No deployment files are edited.
 
+## Where publication ends
+
+The [Hello World caller](https://github.com/platform-factory/hello-world/blob/main/.github/workflows/publish.yml) skips pushes confined to `k8s/`. A documentation change outside that directory on main can still trigger a build. Publication writes an image to the shared registry. It leaves each environment’s release selection in [platform-config](https://github.com/platform-factory/platform-config/tree/main/fleet) unchanged.
+
+A release pairs that image digest with the workload commit containing the target overlay. That commit can be newer than the source commit used for the image build. Preserve both references when reviewing a promotion.
+
 ## Connect the caller
 
 Configure these GitHub Actions variables in `platform-factory/hello-world`.
