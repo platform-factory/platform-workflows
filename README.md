@@ -1,0 +1,96 @@
+# Platform delivery workflows
+
+[Publish Hello World](.github/workflows/publish-hello-world.yml) builds the
+`platform-factory/hello-world` Dockerfile for Linux amd64, checks both HTTP endpoints
+and scans the image before publishing it to Artifact Registry. Only a push to
+`main` in that repository can run either job. No deployment files are edited.
+
+## Connect the caller
+
+Configure these GitHub Actions variables in `platform-factory/hello-world`.
+
+| Variable | Value |
+| --- | --- |
+| `GCP_IMAGE_PROJECT` | Project ID containing the Docker repository `workloads` in `us-central1` |
+| `GCP_IMAGE_PROVIDER` | `projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER` |
+| `GCP_IMAGE_PUBLISHER` | `pf-image-publisher@PROJECT_ID.iam.gserviceaccount.com` |
+
+Add a caller like this to `.github/workflows/publish.yml` in Hello World.
+Replace `WORKFLOW_COMMIT` with the full reviewed commit SHA from this repository.
+
+```yaml
+name: Publish image
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['k8s/**']
+
+permissions: {}
+jobs:
+  publish:
+    permissions:
+      contents: read
+      id-token: write
+    uses: platform-factory/platform-workflows/.github/workflows/publish-hello-world.yml@WORKFLOW_COMMIT
+    with:
+      project: ${{ vars.GCP_IMAGE_PROJECT }}
+      provider: ${{ vars.GCP_IMAGE_PROVIDER }}
+      publisher: ${{ vars.GCP_IMAGE_PUBLISHER }}
+```
+
+The run summary reports the registry digest. Downstream jobs can use
+`needs.publish.outputs.image` for the full
+`us-central1-docker.pkg.dev/PROJECT_ID/workloads/hello-world@sha256:…`
+reference. The `digest` output includes the `sha256:` prefix. The `tag` output
+combines the first 12 source commit characters with the UTC build time,
+for example `a1b2c3d4e5f6-20260101T090000Z`. Promote that same digest through
+the workload repository's environment overlays.
+
+## Restrict publication
+
+1. Require review of changes to the workflow, caller and Dockerfile on protected
+   branches. Allow the caller to use this reusable workflow in GitHub Actions.
+2. Grant the dedicated publisher `roles/artifactregistry.writer` on the
+   `workloads` repository only. The role covers every image in that repository.
+   Give this account no platform administration or Terraform state access.
+3. Configure [Workload Identity Federation](https://github.com/google-github-actions/auth)
+   for the GitHub Actions issuer. Grant `roles/iam.workloadIdentityUser` on the
+   publisher only to the caller's mapped repository identity in a dedicated pool.
+   Restrict the provider using the numeric owner and repository IDs, event, branch
+   and [reusable workflow identity](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows).
+   Substitute the IDs and the same SHA used by the caller in this example.
+
+```text
+assertion.repository_owner_id == 'OWNER_ID' &&
+assertion.repository_id == 'HELLO_WORLD_ID' &&
+assertion.event_name == 'push' &&
+assertion.ref == 'refs/heads/main' &&
+assertion.job_workflow_ref == 'platform-factory/platform-workflows/.github/workflows/publish-hello-world.yml@WORKFLOW_COMMIT'
+```
+
+Keep the trust policy and caller pin in sync when upgrading. The build job has
+read access to the source. A separate runner verifies the archive checksum and
+uses a ten-minute access token for [Docker authentication](https://docs.cloud.google.com/artifact-registry/docs/docker/authentication).
+The publish job never runs the application. Neither job takes a service account key.
+
+## Review a scan
+
+The build runs the container with a read-only filesystem and expects `Healthy`
+from `/healthz` and `Hello, World!` from `/` on port 8080. It then uses
+[OSV-Scanner](https://google.github.io/osv-scanner/usage/) on the saved image.
+The prototype blocks publication for scanner errors, missing Ubuntu Chisel
+`libc6` inventory, unscored findings or any group score of 7.0 or above.
+Lower scores raise a warning. The report covers packages detected in the
+image. Check NuGet dependencies separately in the application build.
+
+Download `hello-world-scan-*` from the run for the SPDX 2.3 inventory, JSON
+findings, exit codes and archive checksum. The workflow requests 14 days of
+retention for evidence and one day for the approved image archive. Rebuild
+after updating the base image or resolving a finding.
+
+Run the offline checks with Python 3, PyYAML, Bash, jq and actionlint installed.
+
+```sh
+python3 -B -m unittest discover -s tests
+actionlint .github/workflows/publish-hello-world.yml
+```
