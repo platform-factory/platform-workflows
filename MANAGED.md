@@ -8,6 +8,52 @@ use the G01 resolver output and separately authenticated numeric owner and proje
 metadata. Check for duplicate or renamed repositories and compare the active mapping
 before each import. A successful push has no deployment authority.
 
+## Enroll a local installation
+
+Use [enroll.py](trusted_build/enroll.py) in a reviewed checkout. Collect a JSON
+array of `registry.ownership.resolve` results from the trusted registry reader
+at one immutable revision. Each result needs a ready ledger entry and current
+private repository readback. For an offline rehearsal the reader may use
+explicitly synthetic host observations. Supply the expected organization,
+numeric owner ID, artifact project, project number and registry pin separately
+from those records. Keep all of them outside the application checkout.
+
+In a new private installation directory, generate the local index with the
+following command from the platform-workflows checkout.
+
+```sh
+python3 -B -m trusted_build.enroll "$INSTALL/bindings.json" \
+  --organization "$ORG" --owner-id "$OWNER_ID" \
+  --project "$ARTIFACT_PROJECT" --number "$PROJECT_NUMBER" \
+  --registry-revision "$REGISTRY_SHA" > "$INSTALL/registrations.json"
+```
+
+The output uses the standard registration fields with a `local-only` scope.
+Review all rows before using this index. It cannot authorize publishing. The
+hosted reader rejects the local scope even if the file is accidentally copied
+to the workflow repository. Keep the hosted allowlist empty until a separate
+review of the actual registration, caller, reusable workflow and federation
+pins. The hosted workflow still references the original organization.
+
+For each application, pass its independently resolved binding and reviewed
+commits to the local reader. The context path must be new.
+
+```python
+from trusted_build.enroll import resolve_local
+
+recipe, inputs = resolve_local(
+    installation / "registrations.json", binding, owner_id=owner_id,
+    source=application_checkout, revision=application_sha,
+    workflow_revision=workflow_sha, context=installation / binding["name"],
+)
+```
+
+The reader checks owner, workload, repository identity, profile and registry pin.
+It selects the installing organization's workflow path and verifies the central
+recipe and source files at the application commit. The operator supplies the
+trusted workflow revision from the companion manifest. Preparing these inputs
+does not run Docker, publish an image, issue a signature or prove hosted access.
+
 ## Source contract
 
 The [matrix](recipes/build-v1.json) must match the reviewed registry release byte for

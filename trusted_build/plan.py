@@ -8,7 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RECIPES = ROOT / "recipes"
-WORKFLOW = "platform-factory/platform-workflows/.github/workflows/publish.yml"
+WORKFLOW_PATH = "platform-workflows/.github/workflows/publish.yml"
+WORKFLOW = "platform-factory/" + WORKFLOW_PATH
 SHA = r"[a-f0-9]{40}"
 DIGEST = r"sha256:[a-f0-9]{64}"
 SLUG = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
@@ -49,9 +50,20 @@ def declaration(data):
     return yaml.load(data, Loader=Declaration)
 
 
-def registration(index, repository, repository_id, owner_id):
-    """Index is installed with reviewed workflow code, never read from the caller."""
-    require(index["version"] == 1, "Unknown registration version")
+def registration(index, repository, repository_id, owner_id, *, local=False):
+    """A trial snapshot cannot be substituted for an installed publisher index."""
+    fields = {"version", "registrations"}
+    if local:
+        fields.add("scope")
+    require(
+        isinstance(index, dict)
+        and set(index) == fields
+        and type(index["version"]) is int
+        and index["version"] == 1
+        and isinstance(index["registrations"], list)
+        and (not local or index["scope"] == "local-only"),
+        "Unknown registration format or scope",
+    )
     rows = [
         r
         for r in index["registrations"]
@@ -153,17 +165,24 @@ def check_recipe(record, row):
 
 
 def git(root, *args):
-    return subprocess.check_output(["git", "-C", str(root), *args])
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", str(root), *args]
+    )
 
 
-def inputs(root, revision, row, builder, context):
+def inputs(root, revision, row, builder, context, *, local=False):
     """Exclude caller Dockerfiles, ignore rules, links, hooks and checkout modifications."""
     require(
         matches(SHA, revision)
         and git(root, "rev-parse", "HEAD").decode().strip() == revision,
         "Source revision changed",
     )
-    require(matches(re.escape(WORKFLOW) + "@" + SHA, builder), "Unknown workflow")
+    workflow = WORKFLOW
+    if local:
+        owner = row["repository"].split("/")[0]
+        require(matches(SLUG, owner), "Invalid workflow owner")
+        workflow = f"{owner}/{WORKFLOW_PATH}"
+    require(matches(re.escape(workflow) + "@" + SHA, builder), "Unknown workflow")
     entries = {}
     for entry in git(
         root,

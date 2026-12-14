@@ -1,7 +1,9 @@
 # Platform delivery workflows
 
 The [registered builder](MANAGED.md) is an opt-in migration candidate for centrally
-managed application builds. Its installation allowlist is empty. The preview below
+managed application builds. [Local enrollment](MANAGED.md#enroll-a-local-installation)
+resolves approved workloads and their central recipes from one registry revision.
+The hosted allowlist ships empty. The preview below
 remains available until a separately reviewed trust cutover.
 
 ## Preview publisher
