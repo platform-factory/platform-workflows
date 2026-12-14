@@ -132,6 +132,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      attestations: write
     outputs:
       image: ${{ steps.push.outputs.image }}
       digest: ${{ steps.push.outputs.digest }}
@@ -204,3 +205,19 @@ jobs:
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
           printf 'image=%s@%s\ndigest=%s\n' "$repo" "$digest" "$digest" >> "$GITHUB_OUTPUT"
           printf 'Published `%s:%s` as `%s@%s`\n' "$repo" "$TAG" "$repo" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sign build provenance for the pushed manifest digest
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: us-central1-docker.pkg.dev/${{ inputs.project }}/workloads/hello-world
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: false
+          create-storage-record: false
+      - name: Retain the signed bundle separately from the image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hello-world-provenance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.provenance.outputs.bundle-path }}
+          if-no-files-found: error
+          retention-days: 90
