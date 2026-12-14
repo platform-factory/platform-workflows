@@ -7,10 +7,36 @@ from pathlib import Path
 from unittest.mock import patch
 
 from trusted_build.nuget import augment
+from trusted_build.pairs import findings
 from trusted_build.scan import check_packages
 
 
 class LanguageInventory(unittest.TestCase):
+    def test_new_nuget_fix_preserves_first_detection_and_highest_score(self):
+        package = {"name": "Sample", "ecosystem": "NuGet"}
+        group = {"ids": ["demo"], "max_severity": "6.5"}
+        affected = {"package": package, "ranges": [{"events": [{"fixed": "1.2.1"}]}]}
+        first = {
+            "package": package,
+            "groups": [group],
+            "vulnerabilities": [{"id": "demo", "affected": [affected]}],
+        }
+        second = {
+            "package": package,
+            "groups": [dict(group, max_severity="1")],
+            "vulnerabilities": [],
+        }
+        report = {
+            "results": [],
+            "nuget": {"report": {"results": [{"packages": [first, second]}]}},
+        }
+        then = "2026-12-01T12:00:00Z"
+        (finding,) = findings(report, "2026-12-14T12:00:00Z", first_seen={"demo": then})
+        self.assertEqual(
+            finding,
+            {"id": "demo", "detected": then, "score": 6.5, "fixAvailable": True},
+        )
+
     def test_missing_package_and_failure_refused(self):
         package = {
             "type": "library",

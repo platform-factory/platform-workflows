@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .archive import approved_manifest
 from .pairs import findings, manifest
-from .plan import digest, require
+from .plan import declaration, digest, require, unique
 from .provenance import verify
 
 
@@ -35,6 +35,30 @@ def review(root, pairs, bindings):
                 b64decode(item["publicKey"], validate=True)
             )
             receipt = verify(item["envelope"], public, item["expected"], test=True)
+            build = json.loads(
+                (folder / "build.json").read_bytes(), object_pairs_hook=unique
+            )
+            require(
+                all(
+                    build[k] == receipt[k]
+                    for k in (
+                        "repository",
+                        "repositoryId",
+                        "registryRevision",
+                        "source",
+                        "builder",
+                        "recipe",
+                        "bases",
+                        "runtime",
+                        "archiveDigest",
+                    )
+                )
+                and all(
+                    build[k] == binding[k] for k in ("domain", "ownerGroup", "profile")
+                )
+                and build["runtime"].startswith(build["version"] + "."),
+                "Archived build differs from the signed record or registration",
+            )
             require(
                 all(
                     receipt[k] == binding[k]
@@ -73,9 +97,15 @@ def review(root, pairs, bindings):
                 def show(obj):
                     return subprocess.check_output(["git", "-C", tmp, "show", obj])
 
+                workload = declaration(show(receipt["source"] + ":workload.yaml"))
                 require(
-                    show(receipt["source"] + ":workload.yaml"),
-                    "Missing workload identity",
+                    workload["name"] == name
+                    and workload["domain"] == binding["domain"]
+                    and workload["runtime"] == binding["profile"]
+                    and workload["build"]
+                    == {k: build[k] for k in ("language", "version")}
+                    and item["overlay"] != receipt["source"],
+                    "Wrong workload identity or source selection",
                 )
                 overlay = json.loads(show(item["overlay"] + ":k8s/dev/selection.json"))
                 require(

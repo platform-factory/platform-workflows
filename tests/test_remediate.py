@@ -5,9 +5,10 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from trusted_build.examples import fixture
 from trusted_build.plan import digest
-from trusted_build.provenance import canonical
+from trusted_build.provenance import canonical, seal
 from trusted_build.remediate import Queue, authorization
 from trusted_build.repair import patch_package
 
@@ -20,6 +21,7 @@ class Fixes(unittest.TestCase):
         self.queue = Queue(self.db)
         self.addCleanup(self.queue.close)
         self.authority = Ed25519PrivateKey.generate()
+        self.custodian = Ed25519PrivateKey.generate()
         self.binding = {
             "domain": "orders",
             "name": "hello-world",
@@ -37,6 +39,20 @@ class Fixes(unittest.TestCase):
             }
         )
         self.packet, self.signer, self.expected = fixture(scanDigest=digest(self.raw))
+        self.custody = {
+            "build_key": self.custodian.public_key(),
+            "expected": {
+                k: self.packet["record"][k]
+                for k in (
+                    "image",
+                    "candidateImage",
+                    "recipe",
+                    "builder",
+                    "registryRevision",
+                )
+            },
+            "test": True,
+        }
         self.base = {
             "finding": "test",
             "kind": "platform",
@@ -60,18 +76,44 @@ class Fixes(unittest.TestCase):
         signature = self.authority.sign(authorization(self.queue.work(key), 120))
         return {"signature": b64encode(signature).decode(), "expires": 120}
 
-    def dispatch(self, key, worker):
+    def dispatch(self, key, worker, **changes):
         return self.queue.dispatch(
-            key, self.permission(key), self.authority.public_key(), 60, worker
+            key,
+            self.permission(key),
+            self.authority.public_key(),
+            60,
+            worker,
+            **(self.custody | changes),
         )
 
-    @staticmethod
-    def outcome(job):
+    def outcome(self, job):
+        is_package = job["kind"] == "dependency"
+        record = dict(self.packet["record"], digest=digest(b"candidate"))
+        report = self.raw
+        if is_package:
+            record["source"] = "e" * 40
+            purl = job["affected"].split("@")[0] + "@" + job["replacement"]
+            report = canonical(
+                {
+                    "nuget": {
+                        "report": {
+                            "results": [{"packages": [{"package": {"purl": purl}}]}]
+                        }
+                    }
+                }
+            )
+        else:
+            record["bases"] = ["registry.example/sdk@" + job["replacement"]]
+        record.update(scanDigest=digest(report), inventoryDigest=digest(b"inventory"))
         return {
             "source": job["source"],
+            "testedSource": record["source"],
             "replacement": job["replacement"],
             "tested": True,
-            "artifact": digest(b"candidate"),
+            "artifact": record["digest"],
+            "receipt": seal(record, self.custodian, test=True),
+            "scan": report,
+            "inventory": b"inventory",
         }
 
     def test_repeated_events_share_job_across_environments(self):
@@ -100,6 +142,9 @@ class Fixes(unittest.TestCase):
         (key,) = self.queue.observe(**advisory, replacement="2.0.0", major=True)
         self.assertTrue(self.queue.work(key)["requiresReview"])
         self.assertEqual(self.dispatch(key, self.outcome), "proposal")
+        (event,) = self.queue.events()
+        self.assertNotEqual(event["testedSource"], event["source"])
+        self.assertEqual(event["inventoryDigest"], digest(b"inventory"))
         self.assertEqual(self.queue.observe(**dict(self.base, affected="missing")), [])
 
     def test_expiry_wrong_or_swapped_trigger_never_starts_build(self):
@@ -115,7 +160,12 @@ class Fixes(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 self.queue.dispatch(
-                    key, self.permission(approval), keypair.public_key(), now, worker
+                    key,
+                    self.permission(approval),
+                    keypair.public_key(),
+                    now,
+                    worker,
+                    **self.custody,
                 )
         self.queue.retire("development/orders/hello-world")
         with self.assertRaises(ValueError):
@@ -140,6 +190,55 @@ class Fixes(unittest.TestCase):
         self.assertTrue(all(event["owner"] == "orders-team" for event in events))
         self.assertNotIn("sensitive", str(events))
 
+    def test_swapped_missing_and_untrusted_evidence_fail_closed(self):
+        for index, change in enumerate(
+            (
+                {"inventory": b"wrong"},
+                {"scan": b"wrong"},
+                {"testedSource": "c" * 40},
+                {"artifact": digest(b"other")},
+                {"receipt": None},
+                {"receipt": self.packet},
+            )
+        ):
+            (key,) = self.queue.observe(
+                **dict(self.base, replacement=digest(str(index).encode()))
+            )
+            self.assertEqual(
+                self.dispatch(
+                    key, lambda job, change=change: self.outcome(job) | change
+                ),
+                "failed",
+            )
+        (key,) = self.queue.observe(**self.base)
+        with self.assertRaisesRegex(ValueError, "independent"):
+            self.dispatch(key, self.outcome, build_key=self.authority.public_key())
+        self.assertEqual(self.dispatch(key, self.outcome, test=False), "failed")
+        self.assertTrue(all("artifact" not in event for event in self.queue.events()))
+
+    def test_authenticated_but_uncorrected_component_fails(self):
+        def unchanged(job):
+            outcome = self.outcome(job)
+            record = dict(
+                outcome["receipt"]["record"], bases=self.packet["record"]["bases"]
+            )
+            record["scanDigest"] = digest(self.raw)
+            return dict(
+                outcome, receipt=seal(record, self.custodian, test=True), scan=self.raw
+            )
+
+        for advisory in (
+            self.base,
+            dict(
+                self.base,
+                kind="dependency",
+                affected="pkg:nuget/Example@1.0.0",
+                replacement="1.0.1",
+            ),
+        ):
+            (key,) = self.queue.observe(**advisory)
+            self.assertEqual(self.dispatch(key, unchanged), "failed")
+
     def test_new_target_rechecks_advisories_and_withdrawn_fix_stops(self):
         self.queue.retire("development/orders/hello-world")
         self.assertEqual(self.queue.observe(**self.base), [])
@@ -157,6 +256,16 @@ class Fixes(unittest.TestCase):
             self.dispatch(key, self.outcome)
 
     def test_signature_and_dependency_hash_are_required(self):
+        with self.assertRaisesRegex(ValueError, "Unregistered"):
+            self.queue.register(
+                "development",
+                dict(self.binding, name="other"),
+                self.packet,
+                self.signer,
+                self.expected,
+                self.raw,
+                test=True,
+            )
         for signer, raw in ((fixture()[1], self.raw), (self.signer, b"{}")):
             with self.assertRaises(ValueError):
                 self.queue.register(
@@ -168,6 +277,18 @@ class Fixes(unittest.TestCase):
                     raw,
                     test=True,
                 )
+
+    def test_fix_withdrawn_during_build_cannot_advance(self):
+        (key,) = self.queue.observe(**self.base)
+
+        def withdrawn(job):
+            self.queue.observe(**dict(self.base, replacement=None))
+            return self.outcome(job)
+
+        self.assertEqual(self.dispatch(key, withdrawn), "failed")
+        (event,) = self.queue.events()
+        self.assertNotIn("artifact", event)
+        self.assertEqual(event["reason"], "HistoricalReleaseChanged")
 
     def test_refuse_downgrade_and_unexpected_source_version(self):
         with tempfile.TemporaryDirectory() as tmp:

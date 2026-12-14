@@ -6,7 +6,16 @@ import sys
 from pathlib import Path
 
 from .build import docker
-from .plan import DIGEST, SHA, WORKFLOW, identity, installation, matches, require
+from .plan import (
+    DIGEST,
+    SHA,
+    WORKFLOW,
+    check_recipe,
+    identity,
+    installation,
+    matches,
+    require,
+)
 from .scan import inspect
 
 
@@ -32,6 +41,7 @@ def verify(folder, row, env):
         "profile",
     ):
         require(record[k] == row[k], "Unexpected build identity")
+    check_recipe(record, row)
     return record
 
 

@@ -36,14 +36,18 @@ def manifest(archive):
         return body
 
 
-def findings(report, now):
-    """The offline demonstration uses the Ubuntu OS image findings."""
+def findings(report, now, *, first_seen=None):
+    """Consolidate scanner groups and preserve known detection times across rescans."""
+    first_seen = first_seen or {}
     results = {}
     for source in report["results"] + report.get("nuget", {}).get("report", {}).get(
         "results", []
     ):
         for package in source["packages"]:
             identity = package["package"]
+            ecosystems = {identity["ecosystem"]}
+            if identity["ecosystem"].startswith("Ubuntu:"):
+                ecosystems.add(identity["ecosystem"] + ":LTS")
             for group in package.get("groups", []):
                 key = min(group["ids"])
                 fixed = any(
@@ -51,16 +55,19 @@ def findings(report, now):
                     for vuln in package["vulnerabilities"]
                     if vuln["id"] in group["ids"]
                     for target in vuln.get("affected", [])
-                    if target["package"]["ecosystem"] == identity["ecosystem"] + ":LTS"
+                    if target["package"]["ecosystem"] in ecosystems
                     and target["package"]["name"] == identity["name"]
                     for section in target.get("ranges", [])
                     for event in section["events"]
                 )
+                previous = results.get(key, {})
                 results[key] = {
                     "id": key,
-                    "score": float(group["max_severity"]),
-                    "detected": now,
-                    "fixAvailable": fixed,
+                    "score": max(
+                        float(group["max_severity"]), previous.get("score", 0)
+                    ),
+                    "detected": first_seen.get(key, now),
+                    "fixAvailable": fixed or previous.get("fixAvailable", False),
                 }
     return list(results.values())
 

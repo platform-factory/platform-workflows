@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
+
 from trusted_build import plan, publish, trial
 
 
@@ -56,8 +57,20 @@ class CentralPublication(unittest.TestCase):
             "CONTROL_SHA": "b" * 40,
         }
         row = trial.example(0)
+        _, recipe = plan.recipe(
+            {
+                "name": row["name"],
+                "domain": row["domain"],
+                "runtime": row["profile"],
+                "dependencies": [],
+                "build": {"language": "dotnet", "version": "10"},
+            },
+            row,
+        )
         proof = dict(
             row,
+            **recipe,
+            runtime="10.0.16",
             source=env["GITHUB_SHA"],
             architecture="amd64",
             builder=plan.WORKFLOW + "@" + env["CONTROL_SHA"],
@@ -72,3 +85,12 @@ class CentralPublication(unittest.TestCase):
                 publish.verify(None, trial.example(1), env)
             with patch.dict(proof, architecture="arm64"), self.assertRaises(ValueError):
                 publish.verify(None, row, env)
+            for change in (
+                {"bases": ["registry.example/base@sha256:" + "b" * 64]},
+                {"recipe": "sha256:" + "e" * 64},
+                {"version": "9"},
+                {"runtime": "11.0.0"},
+                {"language": "python"},
+            ):
+                with patch.dict(proof, change), self.assertRaises(ValueError):
+                    publish.verify(None, row, env)

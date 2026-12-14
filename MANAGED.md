@@ -128,21 +128,31 @@ authorization, build runner, artifact verifier and release approval separate.
   deployments. The deployment links preserve each prior digest and advisory.
 * A protected trigger must sign `authorization(job, expires)` using a separate
   Ed25519 key for an exact reviewed historical checkout. The trusted worker passes
-  that authorization, trusted time and job identity to `dispatch`. Only a current
+  that authorization, trusted time, job identity, independent custodian public key
+  and expected pins to `dispatch`. Pins include the builder, recipe, registration
+  revision, candidate location and approved image. Only a current
   affected target and a matching unexpired authorization can proceed. The lease
   allows another attempt after an interrupted worker. Keep worker outputs keyed
   by job and attempt and retry failed validation only on reviewed replacement inputs.
 * The [local worker](trusted_build/repair.py) builds the exact registered revision
   in isolation. For a NuGet package in the supported .NET starter it proposes a
   direct version update or pin, builds and probes the changed revision, validates
-  the shipped package and emits a local patch and PR description. Unsupported
+  the shipped package, runs the same image and dependency scan gates and emits
+  a local patch and PR description after success. The trial requires an offline
+  scanner and populated databases. Unsupported
   changes and failed checks remain open. Send owner notifications from `events`
   using the job ID and attempt as an idempotency key. Stream the resulting evidence
   to independent custody. Never send raw source or diagnostic output to responders.
-* Tested or proposed jobs still require the normal independent build, fresh scan,
-  signature, review and deployment checks. Neither state establishes deployment
-  eligibility or closure. Verify the actual corrected running digest and finding
-  status independently per environment. No hosted historical trigger has been
+* After the worker exits, the protected adapter supplies the signed custody
+  receipt and the exact scan and inventory bytes. Dispatch verifies them against
+  the historical job and stores the corrected source and hashes. The local
+  trial creates an ephemeral test receipt. Production requires independent
+  attestation verification and archival. Pass the protected queue event to
+  `eligibility.deploy(..., repair=event)` before promotion. A proposal requires
+  an independent peer from the owning team on the precise release, even in a
+  development environment that otherwise permits automatic rollout. Closure
+  rechecks the receipt, corrected source, current scan and running replicas
+  independently per environment. No hosted historical trigger has been
   enabled. Do not broaden the existing push-only OIDC provider.
 
 For a disposable rehearsal, use the two **synthetic** signed pair bundles from the
@@ -151,6 +161,6 @@ source checkouts, central Docker builds and HTTP probes run locally. The sample
 does not publish the correction or modify an external repository.
 
 ```sh
-python3 -B -m trusted_build.repair_trial "$TMPDIR/pf-proof" "$TMPDIR/pf-fixes" --architecture arm64
+python3 -B -m trusted_build.repair_trial "$TMPDIR/pf-proof" "$TMPDIR/pf-fixes" /path/to/osv-scanner --architecture arm64
 python3 -B -m trusted_build.advisory "$TMPDIR/pf-fixes/work.db" < examples/advisories.json
 ```

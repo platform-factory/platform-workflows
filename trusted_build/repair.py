@@ -11,6 +11,7 @@ from pathlib import Path
 from .build import build
 from .pairs import manifest
 from .plan import SHA, WORKFLOW, digest, matches, require
+from .scan import scan
 from .trial import git
 
 
@@ -60,7 +61,7 @@ def patch_package(root, purl, version):
     )
 
 
-def test_candidate(job, *, source_bundle, row, workflow, output, architecture):
+def test_candidate(job, *, source_bundle, row, workflow, output, architecture, scanner):
     """Prepare a private review artifact. No push, dispatch, repository write or cloud access."""
     require(
         (row["repositoryId"], row["repository"], row["ownerGroup"])
@@ -111,14 +112,36 @@ def test_candidate(job, *, source_bundle, row, workflow, output, architecture):
                 from .nuget import dependencies
 
                 packages = dependencies(output / "image.tar")
+                name = job["affected"].split("@")[0]
                 require(
-                    any(
+                    {
                         pkg["purl"]
-                        == job["affected"].split("@")[0] + "@" + job["replacement"]
                         for pkg in packages
-                    ),
-                    "Corrected package absent from final image",
+                        if pkg["purl"].split("@")[0] == name
+                    }
+                    == {name + "@" + job["replacement"]},
+                    "Missing or conflicting version in final image",
                 )
+            else:
+                require(
+                    head == job["source"]
+                    and any(
+                        base.endswith("@" + job["replacement"])
+                        for base in record["bases"]
+                    )
+                    and job["affected"]
+                    not in [base.split("@")[1] for base in record["bases"]]
+                    + ["runtime:" + record["runtime"]],
+                    "Expected patch absent from platform recipe",
+                )
+            # Apply the same publication gate as the reusable workflow before
+            # emitting a tested proposal. The scanner uses a prepared local DB.
+            proof = scan(output, scanner, offline=True)
+            require(
+                all(proof[k] == v for k, v in record.items()),
+                "Build changed during scanning",
+            )
+            if proposal:
                 (output / "change.patch").write_text(
                     git(source, "diff", job["source"], head, "--", "src/Api.csproj")
                     + "\n"
@@ -149,20 +172,13 @@ def test_candidate(job, *, source_bundle, row, workflow, output, architecture):
                     str(output / "correction.bundle"),
                     "refs/heads/correction",
                 )
-            else:
-                require(
-                    head == job["source"]
-                    and any(
-                        base.endswith("@" + job["replacement"])
-                        for base in record["bases"]
-                    ),
-                    "Expected patch absent from platform recipe",
-                )
             return {
                 "source": job["source"],
+                "testedSource": head,
                 "replacement": job["replacement"],
                 "tested": True,
                 "artifact": digest(manifest(output / "image.tar")),
+                "proof": proof,
             }
         finally:
             subprocess.run(

@@ -132,6 +132,26 @@ def recipe(workload, row):
     return path, {"recipe": digest(path.read_bytes()), "bases": bases, **build}
 
 
+def check_recipe(record, row):
+    """Independently re-read the pinned recipe before privileged publication."""
+    _, approved = recipe(
+        {
+            "name": row["name"],
+            "domain": row["domain"],
+            "runtime": row["profile"],
+            "dependencies": [],
+            "build": {k: record[k] for k in ("language", "version")},
+        },
+        row,
+    )
+    require(
+        all(record[k] == value for k, value in approved.items())
+        and matches(r"[0-9]+\.[0-9]+\.[0-9]+", record["runtime"])
+        and record["runtime"].startswith(approved["version"] + "."),
+        "Unexpected recipe, base or runtime",
+    )
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args])
 

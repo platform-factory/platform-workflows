@@ -8,7 +8,7 @@ from base64 import b64decode
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from .plan import DIGEST, SLUG, digest, matches, require, unique
+from .plan import DIGEST, SHA, SLUG, digest, matches, require, unique
 from .provenance import canonical, verify
 
 DISPATCH = b"platform-factory/historical-source-job/v1\0"
@@ -32,6 +32,66 @@ def check_permission(job, permission, authority, now):
         )
     except (InvalidSignature, TypeError, binascii.Error, ValueError):
         raise ValueError("Historical job not authorized") from None
+
+
+def verified_outcome(job, outcome, build_key, expected, *, test):
+    """Join the job to the custodian's receipt and exact retained report bytes."""
+    source = outcome["testedSource"]
+    require(
+        outcome["tested"] is True
+        and outcome["source"] == job["source"]
+        and outcome["replacement"] == job["replacement"]
+        and matches(SHA, source)
+        and (source != job["source"]) == (job["kind"] == "dependency"),
+        "Worker validation failed",
+    )
+    selected = {
+        "source": source,
+        "digest": outcome["artifact"],
+        "repository": job["repository"],
+        "repositoryId": job["repositoryId"],
+    }
+    require(
+        {"builder", "recipe", "image", "candidateImage", "registryRevision"}
+        <= expected.keys()
+        and all(expected.get(k, v) == v for k, v in selected.items()),
+        "Missing or conflicting repair pins",
+    )
+    receipt = verify(outcome["receipt"], build_key, expected | selected, test=test)
+    require(
+        outcome["scan"]
+        and outcome["inventory"]
+        and digest(outcome["scan"]) == receipt["scanDigest"]
+        and digest(outcome["inventory"]) == receipt["inventoryDigest"],
+        "Missing or swapped repair evidence",
+    )
+    if job["kind"] == "platform":
+        bases = {base.split("@")[1] for base in receipt["bases"]}
+        require(
+            job["replacement"] in bases
+            and job["affected"] not in bases | {"runtime:" + receipt["runtime"]},
+            "Uncorrected base or runtime",
+        )
+    else:
+        scan = json.loads(outcome["scan"], object_pairs_hook=unique)
+        package = job["affected"].split("@")[0]
+        versions = {
+            p["package"]["purl"]
+            for r in scan["nuget"]["report"]["results"]
+            for p in r["packages"]
+            if p["package"]["purl"].split("@")[0] == package
+        }
+        require(
+            versions == {package + "@" + job["replacement"]},
+            "Missing or conflicting package in authenticated scan",
+        )
+    return {
+        "artifact": receipt["digest"],
+        "testedSource": receipt["source"],
+        "receiptDigest": digest(canonical(outcome["receipt"])),
+        "scanDigest": receipt["scanDigest"],
+        "inventoryDigest": receipt["inventoryDigest"],
+    }
 
 
 class Queue:
@@ -90,6 +150,10 @@ class Queue:
                 for k in ("repository", "repositoryId", "registryRevision")
             )
             and matches(SLUG, binding["ownerGroup"])
+            and matches(SLUG, binding["domain"])
+            and binding["name"] == receipt["repository"].split("/")[1]
+            and isinstance(binding["environments"], list)
+            and matches(SLUG, environment)
             and environment in binding["environments"],
             "Unregistered active release",
         )
@@ -247,38 +311,56 @@ class Queue:
         )
         return dict(json.loads(row[0]), id=key)
 
-    def dispatch(self, key, permission, authority, now, worker):
+    def _live(self, job):
+        live = self.db.execute(
+            """
+            SELECT running.inputs,affected.prior FROM affected
+            JOIN running ON affected.target=running.target
+            JOIN advisories ON affected.finding=advisories.finding
+            WHERE affected.job=? AND advisories.kind=? AND advisories.component=?
+                AND advisories.replacement=? AND (advisories.major=0 OR ?=1)
+        """,
+            (
+                job["id"],
+                job["kind"],
+                job["affected"],
+                job["replacement"],
+                job["requiresReview"],
+            ),
+        ).fetchall()
+
+        def matches_current(body, prior):
+            row = json.loads(body)
+            return row["priorDigest"] == prior and all(
+                row[k] == job[k]
+                for k in ("owner", "source", "repositoryId", "repository")
+            )
+
+        return any(matches_current(*pair) for pair in live)
+
+    def dispatch(
+        self,
+        key,
+        permission,
+        authority,
+        now,
+        worker,
+        *,
+        build_key,
+        expected,
+        test=False,
+    ):
         """Workers receive only the pinned source and reviewed replacement. Never a deployment token."""
         job = self.work(key)
         check_permission(job, permission, authority, now)
+        require(
+            isinstance(build_key, Ed25519PublicKey)
+            and build_key.public_bytes_raw() != authority.public_bytes_raw(),
+            "Build custody must be independent of historical job authority",
+        )
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            live = self.db.execute(
-                """
-                SELECT running.inputs,affected.prior FROM affected
-                JOIN running ON affected.target=running.target
-                JOIN advisories ON affected.finding=advisories.finding
-                WHERE affected.job=? AND advisories.kind=? AND advisories.component=?
-                    AND advisories.replacement=? AND (advisories.major=0 OR ?=1)
-            """,
-                (
-                    key,
-                    job["kind"],
-                    job["affected"],
-                    job["replacement"],
-                    job["requiresReview"],
-                ),
-            ).fetchall()
-
-            def matches_current(body, prior):
-                row = json.loads(body)
-                return row["priorDigest"] == prior and all(
-                    row[k] == job[k] for k in ("owner", "source", "repositoryId")
-                )
-
-            require(
-                any(matches_current(*pair) for pair in live), "Stale historical release"
-            )
+            require(self._live(job), "Stale historical release")
             claim = self.db.execute(
                 """
                 UPDATE jobs SET status='running',lease_until=?,attempts=attempts+1
@@ -293,20 +375,17 @@ class Queue:
             ).fetchone()[0]
 
         try:
-            outcome = worker(dict(job))
-            require(
-                outcome.get("tested") is True
-                and outcome["source"] == job["source"]
-                and outcome["replacement"] == job["replacement"]
-                and matches(DIGEST, outcome["artifact"]),
-                "Worker validation failed",
+            result = verified_outcome(
+                job, worker(dict(job)), build_key, expected, test=test
             )
             status = "proposal" if job["requiresReview"] else "tested"
-            result = {"artifact": outcome["artifact"]}
         except Exception as exc:  # noqa: BLE001 - Untrusted worker errors must close the lease.
             # No command output, stack or source material goes into the notification.
             status, result = "failed", {"reason": type(exc).__name__}
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if status != "failed" and not self._live(job):
+                status, result = "failed", {"reason": "HistoricalReleaseChanged"}
             accepted = self.db.execute(
                 """
                 UPDATE jobs SET status=?,outcome=?,lease_until=NULL
