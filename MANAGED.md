@@ -1,0 +1,156 @@
+# Managed build and verification
+
+The [candidate workflow](.github/workflows/publish.yml) accepts **no caller inputs**.
+An independently reviewed installation carries a snapshot of the registration ledger
+in [registrations.json](registrations.json). It ships empty. The synthetic
+[example](examples/registrations.json) illustrates the shape. In a private installation
+use the G01 resolver output and separately authenticated numeric owner and project
+metadata. Check for duplicate or renamed repositories and compare the active mapping
+before each import. A successful push has no deployment authority.
+
+## Source contract
+
+The [matrix](recipes/build-v1.json) must match the reviewed registry release byte for
+byte. Every recipe pins all base images by digest. The version in workload.yaml
+selects a compatible major or minor version. The central recipe selects the patch.
+
+| Language | Quoted version | Profiles | Inputs |
+|---|---|---|---|
+| .NET | "10" | http | src/Api.csproj and files below src/ |
+| Python | "3.13" | http | Self-contained server.py accepting --host 0.0.0.0 |
+| Python | "3.13" | worker, job, cronjob | Self-contained main.py |
+
+The selector reads regular Git blobs at the exact checkout, rejecting symbolic links,
+profile mismatches, duplicate fields and recipe substitutions. Files outside the
+selected context, including local Dockerfiles and .dockerignore, cannot select a
+different recipe. HTTP requires a successful /healthz response on port 8080. Worker
+startup and bounded successful batch completion use separate checks. Keep domain
+application tests as required checks on the reviewed source. Monitor patch changes
+in the central recipes. Use pinned dependencies and review dependency resolution
+separately. Image package inventory alone cannot establish complete language coverage.
+
+## Verify the handoff
+
+1. Resolve this workflow's exact SHA from the run attempt. The caller needs
+   actions read, contents read, ID token write and attestations write. Compare its
+   full pin and the provider condition with the independent cutover plan in
+   platform-bootstrap/artifacts. The reusable workflow source must be readable by
+   the hosted runner. Verify this separately for private installations.
+2. The read-only job builds for linux/amd64, smoke-tests and saves one archive.
+   OSV-Scanner 2.7.1 and SPDX 2.3 reports must cover the observed runtime. The
+   stricter publication check rejects incomplete, unscored or 7.0-and-higher
+   results. Keep it active through E03. Verify enterprise permission for online
+   vulnerability queries before enabling hosted runs.
+3. A fresh publisher downloads that immutable archive by artifact ID and verifies
+   its checksum and reports. It never checks out the application. Only this job
+   requests federation. It signs the **registry manifest** and an authenticated
+   [custom predicate](trusted_build/publish.py) containing the source, workflow,
+   recipe, resolved patch, base digests, scan, inventory and archive digests.
+   An incomplete run is ineligible even if a push completed.
+4. Use [archive.archive](trusted_build/archive.py) under independent custody to
+   verify the attestation via gh and retain the matching raw reports, statement,
+   bundle and signed receipt on a protected filesystem. Select the expected fields
+   using the current registry binding, trusted build and workflow pins, and raw
+   report hashes. Require a successful, authenticated run readback. The protected
+   archive must outlive all active and rollback uses. Remove runner access, check
+   retrieval and monitor expiry separately. Ninety-day workflow artifacts are
+   only transfer copies. Retention, redundancy and actual key custody need
+   enterprise verification.
+5. A separate promoter verifies the signed receipt against the expected scope,
+   current scan, policy and approvals, then checks byte-identical manifest and
+   approved destination readback with `approved_manifest`. Admission must verify
+   the same receipt independently. Keep the overlay revision and review separate
+   from the build source. The archive checksum cannot identify a registry image.
+
+## Local checks
+
+```sh
+python3 -m pip install PyYAML==6.0.3 cryptography==46.0.7
+python3 -B -m unittest discover -s tests
+actionlint .github/workflows/*.yml
+```
+
+Use Python 3.11+, Git, jq, Docker and sibling checkouts of platform-domains,
+hello-world and template-dotnet-webapi. Select the host architecture for a **local**
+trial. The publisher refuses non-amd64 builds. The pair exercise also requires a
+verified OSV-Scanner 2.7.1 executable and pre-populated offline Ubuntu and NuGet databases.
+Provide unused output paths for archives. No registry is contacted for publication.
+
+```sh
+python3 -B -m trusted_build.trial "$TMPDIR/pf-smoke" --architecture arm64
+PYTHONPATH=../platform-domains python3 -B -m trusted_build.pairs \
+  "$TMPDIR/pf-pairs" /path/to/osv-scanner --architecture arm64
+python3 -B -m trusted_build.review_pairs "$TMPDIR/pf-proof" --collect "$TMPDIR/pf-pairs"
+python3 -B -m trusted_build.review_pairs "$TMPDIR/pf-proof"
+```
+
+The first exercise builds .NET and Python without a repository Dockerfile. A
+successful smoke check alone gives no scan result. The second builds distinct
+current and rollback .NET releases for two synthetic G01 registrations, saves
+the Git bundles, runs OSV offline, verifies the manifest bytes, and checks a
+restart and rollback by loading and health-checking the selected archives.
+The private key is ephemeral. Test receipts use a separate trust domain. These
+are local OCI and process checks. They grant no registration, IAM or release
+rights. Never use the public key carried with a test packet for managed trust.
+
+
+## Scan coverage
+
+The hosted path checks the image inventory and, for the central .NET recipe, the
+actual final application layer's Api.deps.json. Its package list becomes a CycloneDX
+input for a second OSV scan. The aggregate findings include that list and the
+normalized supplemental result. A missing or inconsistent result is ineligible.
+The separate SPDX file describes the scanner's **image** inventory. Neither result
+proves coverage of build-only dependencies, hidden assemblies, unknown ecosystems,
+outdated databases or vulnerabilities without matching advisories. Check the
+runtime and SDK base identities separately. The Python example is self-contained
+and the image scanner observes Debian and available PyPI metadata. A passing
+HTTP smoke test does not change publication eligibility.
+
+## Repair on fix availability
+
+Use [Queue](trusted_build/remediate.py) from a protected installation. Its SQLite
+file contains operational inventory. Persist it outside checkouts and restrict its
+directory to the service identity. Keep the authenticated feed, historical job
+authorization, build runner, artifact verifier and release approval separate.
+
+* On observed deployment, call `register` with the active G01 binding, independent
+  artifact key, expected identity and the matching signed receipt and raw scan.
+  This indexes base digests, runtime patch and discovered package URLs, and
+  rechecks known fixes as a new deployment arrives. Use `retire` to remove the
+  active target. Retained job and notification records have a separate lifecycle.
+* Send fresh advisory events or replay the authoritative feed with
+  [advisory](trusted_build/advisory.py). Omit replacement while monitoring a
+  finding without a fix. Supply the approved replacement digest for a platform
+  patch, or the desired version for a dependency change. There is no severity,
+  release approval, exception or deadline filter. Record reviewed major changes
+  with `major: true`. An unchanged source and fix reuse an existing job across
+  deployments. The deployment links preserve each prior digest and advisory.
+* A protected trigger must sign `authorization(job, expires)` using a separate
+  Ed25519 key for an exact reviewed historical checkout. The trusted worker passes
+  that authorization, trusted time and job identity to `dispatch`. Only a current
+  affected target and a matching unexpired authorization can proceed. The lease
+  allows another attempt after an interrupted worker. Keep worker outputs keyed
+  by job and attempt and retry failed validation only on reviewed replacement inputs.
+* The [local worker](trusted_build/repair.py) builds the exact registered revision
+  in isolation. For a NuGet package in the supported .NET starter it proposes a
+  direct version update or pin, builds and probes the changed revision, validates
+  the shipped package and emits a local patch and PR description. Unsupported
+  changes and failed checks remain open. Send owner notifications from `events`
+  using the job ID and attempt as an idempotency key. Stream the resulting evidence
+  to independent custody. Never send raw source or diagnostic output to responders.
+* Tested or proposed jobs still require the normal independent build, fresh scan,
+  signature, review and deployment checks. Neither state establishes deployment
+  eligibility or closure. Verify the actual corrected running digest and finding
+  status independently per environment. No hosted historical trigger has been
+  enabled. Do not broaden the existing push-only OIDC provider.
+
+For a disposable rehearsal, use the two **synthetic** signed pair bundles from the
+previous section. The earlier patch baselines and advisories are simulated. The
+source checkouts, central Docker builds and HTTP probes run locally. The sample
+does not publish the correction or modify an external repository.
+
+```sh
+python3 -B -m trusted_build.repair_trial "$TMPDIR/pf-proof" "$TMPDIR/pf-fixes" --architecture arm64
+python3 -B -m trusted_build.advisory "$TMPDIR/pf-fixes/work.db" < examples/advisories.json
+```

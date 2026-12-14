@@ -1,0 +1,19 @@
+name: Validate builds
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validation:
+    name: verify registered builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m pip install --only-binary=:all: 'PyYAML==6.0.3' 'cryptography==46.0.7'
+      - run: python3 -B -m unittest discover -s tests

@@ -1,5 +1,11 @@
 # Platform delivery workflows
 
+The [registered builder](MANAGED.md) is an opt-in migration candidate for centrally
+managed application builds. Its installation allowlist is empty. The preview below
+remains available until a separately reviewed trust cutover.
+
+## Preview publisher
+
 [Publish Hello World](.github/workflows/publish-hello-world.yml) builds the
 `platform-factory/hello-world` Dockerfile for Linux amd64, checks both HTTP endpoints
 and scans the image before publishing it to Artifact Registry. Only a push to
