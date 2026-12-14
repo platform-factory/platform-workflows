@@ -39,6 +39,18 @@ class WorkflowTest(unittest.TestCase):
                 if "uses" in step:
                     self.assertRegex(step["uses"], r"@[a-f0-9]{40}$")
 
+    def test_provenance_binds_pushed_digest(self):
+        job = JOBS["publish"]
+        self.assertEqual(job["permissions"]["attestations"], "write")
+        push, sign, save = job["steps"][-3:]
+        self.assertEqual(push["id"], "push")
+        self.assertTrue(sign["uses"].startswith("actions/attest@"))
+        self.assertEqual(sign["with"]["subject-digest"], "${{ steps.push.outputs.digest }}")
+        self.assertEqual(sign["with"]["subject-name"],
+                         "us-central1-docker.pkg.dev/${{ inputs.project }}/workloads/hello-world")
+        self.assertEqual(save["with"]["path"], "${{ steps.provenance.outputs.bundle-path }}")
+        self.assertEqual(save["with"]["if-no-files-found"], "error")
+
     def test_publisher_is_bound_to_project_provider_and_source(self):
         variables = {
             "PROJECT": "test-images",
