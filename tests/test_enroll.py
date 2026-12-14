@@ -4,9 +4,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-from trusted_build import plan
+from trusted_build import managed
 from trusted_build.enroll import enroll, resolve_local
 from trusted_build.trial import git
 
@@ -138,11 +137,8 @@ class Enrollment(unittest.TestCase):
 
     def test_local_installation_cannot_supply_hosted_authority(self):
         first = self.bindings[0]
-        with (
-            patch.object(plan, "ROOT", self.root),
-            self.assertRaisesRegex(ValueError, "registration format or scope"),
-        ):
-            plan.installation(first["repository"], first["repositoryId"], "71000")
+        with self.assertRaisesRegex(ValueError, "registration format or scope"):
+            managed.validate(self.index)
         args = self.source(first)
         self.path.write_text(json.dumps(self.index | {"scope": "hosted"}))
         with self.assertRaisesRegex(ValueError, "registration format or scope"):

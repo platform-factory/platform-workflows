@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+
 from trusted_build import plan, scan, trial
 from trusted_build.build import checksum
 
@@ -38,7 +39,7 @@ class Registered(unittest.TestCase):
                         root,
                         trial.git(root, "rev-parse", "HEAD"),
                         row,
-                        plan.WORKFLOW + "@" + "b" * 40,
+                        plan.workflow(row) + "@" + "b" * 40,
                         Path(tmp) / tag,
                     )
 
@@ -52,8 +53,13 @@ class Registered(unittest.TestCase):
                 self.assertEqual(before["recipe"], after["recipe"])
                 self.assertNotEqual(before["source"], after["source"])
                 self.assertFalse((Path(tmp) / "b" / "Dockerfile").exists())
-                with self.assertRaises(ValueError):
-                    plan.inputs(root, after["source"], row, "wrong", Path(tmp))
+                for builder in (
+                    "wrong",
+                    f"other/{plan.WORKFLOW_PATH}@" + "b" * 40,
+                    plan.workflow(row) + "@" + "0" * 40,
+                ):
+                    with self.assertRaises(ValueError):
+                        plan.inputs(root, after["source"], row, builder, Path(tmp))
                 with self.assertRaises(ValueError):
                     plan.inputs(
                         root, before["source"], row, after["builder"], Path(tmp)
@@ -72,7 +78,12 @@ class Registered(unittest.TestCase):
                     invalid["ownerId"],
                 )
         with self.assertRaises(ValueError):
-            plan.installation(row["repository"], row["repositoryId"], row["ownerId"])
+            plan.registration(
+                {"version": 1, "registrations": []},
+                row["repository"],
+                row["repositoryId"],
+                row["ownerId"],
+            )
         record = {
             "name": row["name"],
             "domain": row["domain"],
@@ -148,10 +159,19 @@ class Registered(unittest.TestCase):
         self.assertEqual(jobs["build"]["permissions"], {"contents": "read"})
         self.assertEqual(jobs["resolve"]["permissions"], {"actions": "read"})
         self.assertEqual(jobs["publish"]["permissions"]["id-token"], "write")
-        self.assertEqual(
-            jobs["publish"]["steps"][0]["with"]["repository"],
-            "platform-factory/platform-workflows",
-        )
+        for role in ("build", "publish"):
+            reader, _, checkout = jobs[role]["steps"][:3]
+            self.assertEqual(reader["with"]["permission-contents"], "read")
+            self.assertEqual(reader["with"]["repositories"], "platform-workflows")
+            self.assertEqual(
+                checkout["with"]["token"], "${{ steps.reader.outputs.token }}"
+            )
+            self.assertEqual(
+                checkout["with"]["repository"],
+                "${{ github.repository_owner }}/platform-workflows",
+            )
+            self.assertEqual(checkout["with"]["ref"], "${{ env.CONTROL_SHA }}")
+            self.assertEqual(checkout["with"]["persist-credentials"], "false")
         for job in jobs.values():
             for step in job["steps"]:
                 if "uses" in step:

@@ -9,7 +9,8 @@ import time
 from pathlib import Path
 
 from .build import build
-from .plan import ROOT, WORKFLOW, registration
+from .plan import ROOT, registration
+from .plan import workflow as workflow_path
 
 
 def git(root, *args):
@@ -84,7 +85,7 @@ def run(output, pairs=False, architecture="amd64"):
                         root,
                         sha,
                         row,
-                        WORKFLOW + "@" + "b" * 40,
+                        workflow_path(row) + "@" + "b" * 40,
                         folder,
                         tag,
                         architecture=architecture,

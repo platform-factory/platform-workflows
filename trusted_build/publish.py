@@ -6,16 +6,16 @@ import sys
 from pathlib import Path
 
 from .build import docker
+from .managed import installed
 from .plan import (
     DIGEST,
     SHA,
-    WORKFLOW,
     check_recipe,
     identity,
-    installation,
     matches,
     require,
 )
+from .plan import workflow as workflow_path
 from .scan import inspect
 
 
@@ -23,12 +23,13 @@ def verify(folder, row, env):
     record = inspect(folder)
     sha = env["GITHUB_SHA"]
     require(
-        record["architecture"] == "amd64"
+        "scope" not in record
+        and record["architecture"] == "amd64"
         and matches(SHA, sha)
         and record["source"] == sha
         and record["tag"]
         == f"pf-candidate:{sha}-{env['GITHUB_RUN_ID']}-{env['GITHUB_RUN_ATTEMPT']}"
-        and record["builder"] == WORKFLOW + "@" + env["CONTROL_SHA"]
+        and record["builder"] == workflow_path(row) + "@" + env["CONTROL_SHA"]
         and matches(SHA, env["CONTROL_SHA"]),
         "Unexpected build inputs",
     )
@@ -46,11 +47,7 @@ def verify(folder, row, env):
 
 
 def main(mode, env):
-    row = installation(
-        env["GITHUB_REPOSITORY"],
-        env["GITHUB_REPOSITORY_ID"],
-        env["GITHUB_REPOSITORY_OWNER_ID"],
-    )
+    row = installed(env)
     folder = Path(env["RUNNER_TEMP"]) / "candidate"
     record = verify(folder, row, env)
     destination = identity(row)

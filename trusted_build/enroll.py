@@ -87,11 +87,10 @@ def resolve_local(
         all(row.get(k) == binding[k] for k in BINDING),
         "Installed workload differs from the current registry binding",
     )
-    owner = row["repository"].split("/")[0]
-    builder = f"{owner}/{plan.WORKFLOW_PATH}@{workflow_revision}"
+    builder = f"{plan.workflow(row)}@{workflow_revision}"
     context = Path(context)
     context.mkdir(parents=True, exist_ok=False)
-    return plan.inputs(Path(source), revision, row, builder, context, local=True)
+    return plan.inputs(Path(source), revision, row, builder, context)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,8 @@ from pathlib import Path
 
 from .build import build
 from .pairs import manifest
-from .plan import SHA, WORKFLOW, digest, matches, require
+from .plan import SHA, digest, matches, require
+from .plan import workflow as workflow_path
 from .scan import scan
 from .trial import git
 
@@ -102,7 +103,7 @@ def test_candidate(job, *, source_bundle, row, workflow, output, architecture, s
                 source,
                 head,
                 row,
-                WORKFLOW + "@" + workflow,
+                workflow_path(row) + "@" + workflow,
                 output,
                 tag,
                 architecture=architecture,

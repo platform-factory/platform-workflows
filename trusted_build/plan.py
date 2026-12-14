@@ -9,7 +9,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RECIPES = ROOT / "recipes"
 WORKFLOW_PATH = "platform-workflows/.github/workflows/publish.yml"
-WORKFLOW = "platform-factory/" + WORKFLOW_PATH
 SHA = r"[a-f0-9]{40}"
 DIGEST = r"sha256:[a-f0-9]{64}"
 SLUG = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
@@ -170,19 +169,24 @@ def git(root, *args):
     )
 
 
-def inputs(root, revision, row, builder, context, *, local=False):
+def workflow(row):
+    owner = row["repository"].split("/")[0]
+    require(matches(SLUG, owner), "Invalid workflow owner")
+    return f"{owner}/{WORKFLOW_PATH}"
+
+
+def inputs(root, revision, row, builder, context):
     """Exclude caller Dockerfiles, ignore rules, links, hooks and checkout modifications."""
     require(
         matches(SHA, revision)
         and git(root, "rev-parse", "HEAD").decode().strip() == revision,
         "Source revision changed",
     )
-    workflow = WORKFLOW
-    if local:
-        owner = row["repository"].split("/")[0]
-        require(matches(SLUG, owner), "Invalid workflow owner")
-        workflow = f"{owner}/{WORKFLOW_PATH}"
-    require(matches(re.escape(workflow) + "@" + SHA, builder), "Unknown workflow")
+    require(
+        matches(re.escape(workflow(row)) + "@" + SHA, builder)
+        and not builder.endswith("@" + "0" * 40),
+        "Unknown workflow",
+    )
     entries = {}
     for entry in git(
         root,
@@ -239,12 +243,3 @@ def inputs(root, revision, row, builder, context, *, local=False):
         )
     }
     return path, dict(info, **binding, source=revision, builder=builder)
-
-
-def installation(repo, repo_id, owner):
-    return registration(
-        json.loads((ROOT / "registrations.json").read_text(), object_pairs_hook=unique),
-        repo,
-        repo_id,
-        owner,
-    )

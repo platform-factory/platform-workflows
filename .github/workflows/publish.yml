@@ -2,6 +2,10 @@ name: Build a registered application
 
 on:
   workflow_call:
+    secrets:
+      PF_WORKFLOW_APP_PRIVATE_KEY:
+        required: true
+        description: Dedicated GitHub App installed only on this organization's platform-workflows repository
     outputs:
       image:
         description: Signed restricted candidate
@@ -22,13 +26,23 @@ jobs:
         name: Locate this exact reusable workflow in the trusted run metadata
         env:
           GH_TOKEN: ${{ github.token }}
+          APPROVED_WORKFLOW_SHA: ${{ vars.PF_WORKFLOW_SHA }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REPOSITORY_OWNER" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || exit 1
+          [[ "$GITHUB_REPOSITORY_OWNER_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_REPOSITORY_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$APPROVED_WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ && "$APPROVED_WORKFLOW_SHA" != 0000000000000000000000000000000000000000 ]] || exit 1
           sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" |
-            jq -er --arg path 'platform-factory/platform-workflows/.github/workflows/publish.yml@' '
-              [.referenced_workflows[] | select(.path | startswith($path))] |
+            jq -er --arg path "$GITHUB_REPOSITORY_OWNER/platform-workflows/.github/workflows/publish.yml@" '
+              select(.event == "push" and .head_branch == "main" and .head_sha == env.GITHUB_SHA
+                and (.id | tostring) == env.GITHUB_RUN_ID and (.run_attempt | tostring) == env.GITHUB_RUN_ATTEMPT
+                and .repository.private == true and .repository.full_name == env.GITHUB_REPOSITORY
+                and .repository.owner.login == env.GITHUB_REPOSITORY_OWNER
+                and (.repository.owner.id | tostring) == env.GITHUB_REPOSITORY_OWNER_ID
+                and (.repository.id | tostring) == env.GITHUB_REPOSITORY_ID) |
+              [.referenced_workflows[] | select(.path | contains("/platform-workflows/.github/workflows/publish.yml@"))] |
               select(length == 1) | .[0] | select(.path == ($path + .sha)) | .sha')
-          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$sha" == "$APPROVED_WORKFLOW_SHA" ]] || exit 1
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   build:
@@ -39,13 +53,36 @@ jobs:
       contents: read
     env:
       CONTROL_SHA: ${{ needs.resolve.outputs.sha }}
+      CONTROL_ID: ${{ vars.PF_WORKFLOW_REPOSITORY_ID }}
+      APPROVED_WORKFLOW_SHA: ${{ vars.PF_WORKFLOW_SHA }}
     outputs:
       id: ${{ steps.archive.outputs.artifact-id }}
       checksum: ${{ steps.check.outputs.checksum }}
     steps:
+      - id: reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.PF_WORKFLOW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PF_WORKFLOW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: platform-workflows
+          permission-contents: read
+      - name: Verify the private control repository before checkout
+        env:
+          GH_TOKEN: ${{ steps.reader.outputs.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CONTROL_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          gh api installation/repositories | jq -e '
+            .total_count == 1 and (.repositories | length) == 1 and
+            (.repositories[0] | .private == true and .archived == false
+              and .full_name == (env.GITHUB_REPOSITORY_OWNER + "/platform-workflows")
+              and (.owner.id | tostring) == env.GITHUB_REPOSITORY_OWNER_ID
+              and (.id | tostring) == env.CONTROL_ID)' >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: platform-factory/platform-workflows
+          token: ${{ steps.reader.outputs.token }}
+          repository: ${{ github.repository_owner }}/platform-workflows
           ref: ${{ env.CONTROL_SHA }}
           persist-credentials: false
           path: control
@@ -98,12 +135,35 @@ jobs:
       attestations: write
     env:
       CONTROL_SHA: ${{ needs.resolve.outputs.sha }}
+      CONTROL_ID: ${{ vars.PF_WORKFLOW_REPOSITORY_ID }}
+      APPROVED_WORKFLOW_SHA: ${{ vars.PF_WORKFLOW_SHA }}
     outputs:
       image: ${{ steps.destination.outputs.image }}@${{ steps.push.outputs.digest }}
     steps:
+      - id: reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.PF_WORKFLOW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PF_WORKFLOW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: platform-workflows
+          permission-contents: read
+      - name: Verify the private control repository before checkout
+        env:
+          GH_TOKEN: ${{ steps.reader.outputs.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CONTROL_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          gh api installation/repositories | jq -e '
+            .total_count == 1 and (.repositories | length) == 1 and
+            (.repositories[0] | .private == true and .archived == false
+              and .full_name == (env.GITHUB_REPOSITORY_OWNER + "/platform-workflows")
+              and (.owner.id | tostring) == env.GITHUB_REPOSITORY_OWNER_ID
+              and (.id | tostring) == env.CONTROL_ID)' >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: platform-factory/platform-workflows
+          token: ${{ steps.reader.outputs.token }}
+          repository: ${{ github.repository_owner }}/platform-workflows
           ref: ${{ env.CONTROL_SHA }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -118,7 +178,7 @@ jobs:
           CHECKSUM: ${{ needs.build.outputs.checksum }}
         run: |
           set -euo pipefail
-          [[ "$CHECKSUM" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CHECKSUM" =~ ^[a-f0-9]{64}$ ]] || exit 1
           (cd "$RUNNER_TEMP/candidate" && echo "$CHECKSUM  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS)
           python3 -B -m trusted_build.publish prepare
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
@@ -145,7 +205,7 @@ jobs:
           unset ACCESS_TOKEN
           docker push "$TAG" | tee "$RUNNER_TEMP/push.log"
           digest=$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) .*$/\1/p' "$RUNNER_TEMP/push.log")
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
           DIGEST="$digest" python3 -B -m trusted_build.publish predicate
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Attest actual pushed manifest and evidence

@@ -3,7 +3,8 @@
 The [candidate workflow](.github/workflows/publish.yml) accepts **no caller inputs**.
 An independently reviewed installation carries a snapshot of the registration ledger
 in [registrations.json](registrations.json). It ships empty. The synthetic
-[example](examples/registrations.json) illustrates the shape. In a private installation
+[example](examples/registrations.json) illustrates the old local row format. Hosted
+enrollment requires the signed installation below. In a private installation
 use the G01 resolver output and separately authenticated numeric owner and project
 metadata. Check for duplicate or renamed repositories and compare the active mapping
 before each import. A successful push has no deployment authority.
@@ -33,7 +34,7 @@ Review all rows before using this index. It cannot authorize publishing. The
 hosted reader rejects the local scope even if the file is accidentally copied
 to the workflow repository. Keep the hosted allowlist empty until a separate
 review of the actual registration, caller, reusable workflow and federation
-pins. The hosted workflow still references the original organization.
+pins. The managed workflow uses the verified application owner.
 
 For each application, pass its independently resolved binding and reviewed
 commits to the local reader. The context path must be new.
@@ -53,6 +54,60 @@ It selects the installing organization's workflow path and verifies the central
 recipe and source files at the application commit. The operator supplies the
 trusted workflow revision from the companion manifest. Preparing these inputs
 does not run Docker, publish an image, issue a signature or prove hosted access.
+
+## Prepare a private hosted installation
+
+These are installation data and caller settings for a **separately reviewed hosted revision**. Keep the shipped candidate and local-only index unchanged. Neither a checkout nor an organization variable grants publishing rights.
+
+1. Configure protected branches and independent platform approvals. Share the private reusable workflow within the adopter organization. The [caller token](https://docs.github.com/en/actions/concepts/security/compromised-runners) is confined to the calling repository. Install a separate GitHub App on the single private `platform-workflows` repository with read-only Contents and Metadata. Give it no write or administration permissions. Never reuse the registration or Argo CD identity.
+2. From the trusted registry reader, collect the complete approved results of `registry.ownership.resolve` at one revision into an array. Check the live numeric IDs, repository owners and artifact project independently. Use reviewed values for the variables below, including `VALID_FROM` and `EXPIRES` in UTC `YYYY-MM-DDTHH:MM:SSZ` format. The command writes a candidate file outside the release.
+3. Have the independent registrar check every row and sign the exact bytes with a dedicated key in its own custody. Place the registrar's independently authenticated public key in `registrar.allowed_signers` under the principal `pf-registrar`. The trust administrator reviews that key separately. Never sign local or synthetic registration data.
+4. Review and commit just the three installation files in the adopter's control repository. Run `--check` from that commit before enrollment. The check requires OpenSSH with `ssh-keygen -Y verify`. A missing, edited, unapproved, inactive or mixed-owner index stops the build and publication. The shipped empty index can pass repository validation but cannot publish.
+5. Compare the resulting full commit against the expected source and the independently configured [federation condition](https://github.com/platform-factory/platform-bootstrap/tree/main/artifacts). Bind the numeric application repository ID, numeric owner ID, owner login and the exact workflow path and SHA. A changed registration requires a new control revision, caller pin and federation review. Never authorize both revisions during migration.
+
+```sh
+python3 -B -m trusted_build.managed "$INSTALL/bindings.json" \
+  --organization "$ORG" --owner-id "$OWNER_ID" --workflow-id "$WORKFLOW_REPOSITORY_ID" \
+  --project "$ARTIFACT_PROJECT" --number "$PROJECT_NUMBER" --registry-revision "$REGISTRY_SHA" \
+  --valid-from "$VALID_FROM" --expires "$EXPIRES" > "$INSTALL/registrations.json"
+
+# On the registrar's trusted machine, after review
+ssh-keygen -Y sign -n platform-factory-managed-enrollment-v1 \
+  -f "$REGISTRAR_KEY" "$INSTALL/registrations.json"
+
+# On the installer, using only the independently verified public key
+printf 'pf-registrar %s\n' "$(cat "$REGISTRAR_PUBLIC_KEY")" > "$INSTALL/registrar.allowed_signers"
+# Place registrations.json, registrations.json.sig and registrar.allowed_signers
+# in the private control repository and verify its reviewed commit.
+python3 -B -m trusted_build.managed --check
+```
+
+### Connect each approved caller
+
+In each approved caller's protected configuration, define `PF_WORKFLOW_REPOSITORY_ID` as the numeric control repository ID, `PF_WORKFLOW_SHA` as the reviewed commit and `PF_WORKFLOW_APP_CLIENT_ID` as the dedicated App's client ID. Bind the encrypted Actions secret `PF_WORKFLOW_APP_PRIVATE_KEY` only to repositories trusted with that read capability. Restrict who can run workflows that use it. Protect and rotate the App key independently. Do not place it in the installer file or runner logs.
+
+Replace both placeholders below with literal values. The [pinned App action](https://github.com/actions/create-github-app-token/tree/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc) requests a short-lived, single-repository read token in each job. Both jobs verify the numeric control repository and owner before checkout. GitHub run-attempt metadata must match the private application repository, owner, event, head SHA and reusable workflow pin. Variables supply consistency checks. The protected revision, signed enrollment and independent cloud federation condition remain the trust boundary.
+
+```yaml
+name: Managed candidate
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['k8s/**']
+permissions: {}
+jobs:
+  publish:
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    uses: OWNER/platform-workflows/.github/workflows/publish.yml@FULL_COMMIT
+    secrets:
+      PF_WORKFLOW_APP_PRIVATE_KEY: ${{ secrets.PF_WORKFLOW_APP_PRIVATE_KEY }}
+```
+
+The hosted publisher uses [artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations). Private callers on GitHub.com require GitHub Enterprise Cloud for this feature. Keep publishing paused if the target plan cannot sign and retain the required evidence. Verify one live private publication and refusal of an unregistered application before adoption. The unit tests use temporary keys and synthetic run metadata only.
 
 ## Source contract
 
@@ -129,6 +184,8 @@ PYTHONPATH=../platform-domains python3 -B -m trusted_build.pairs \
 python3 -B -m trusted_build.review_pairs "$TMPDIR/pf-proof" --collect "$TMPDIR/pf-pairs"
 python3 -B -m trusted_build.review_pairs "$TMPDIR/pf-proof"
 ```
+
+The local B04 pair exercise models the historical fleet test policy by assigning its synthetic builder pin. That fixture uses a test-only record marked `synthetic-b04` which the hosted publisher refuses.
 
 The first exercise builds .NET and Python without a repository Dockerfile. A
 successful smoke check alone gives no scan result. The second builds distinct

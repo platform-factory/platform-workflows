@@ -9,7 +9,9 @@ import tempfile
 import time
 from pathlib import Path
 
-from .plan import SHA, WORKFLOW, inputs, installation, matches, require
+from .managed import installed
+from .plan import SHA, inputs, matches, require
+from .plan import workflow as workflow_path
 
 
 def docker(*args, timeout=120):
@@ -122,11 +124,7 @@ def build(root, revision, row, builder, folder, tag, *, architecture="amd64"):
 
 if __name__ == "__main__":
     env = os.environ
-    row = installation(
-        env["GITHUB_REPOSITORY"],
-        env["GITHUB_REPOSITORY_ID"],
-        env["GITHUB_REPOSITORY_OWNER_ID"],
-    )
+    row = installed(env)
     sha = env["GITHUB_SHA"]
     require(matches(SHA, sha), "Missing Git pin")
     tag = f"pf-candidate:{sha}-{env['GITHUB_RUN_ID']}-{env['GITHUB_RUN_ATTEMPT']}"
@@ -134,7 +132,7 @@ if __name__ == "__main__":
         Path(env["GITHUB_WORKSPACE"]) / "application",
         sha,
         row,
-        f"{WORKFLOW}@{env['CONTROL_SHA']}",
+        f"{workflow_path(row)}@{env['CONTROL_SHA']}",
         Path(env["RUNNER_TEMP"]) / "candidate",
         tag,
     )

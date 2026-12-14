@@ -16,7 +16,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .archive import approved_manifest
 from .build import build, docker, smoke
-from .plan import ROOT, WORKFLOW, digest, registration, require
+from .plan import ROOT, digest, registration, require
+from .plan import workflow as workflow_path
 from .provenance import FIELDS, REQUIRED, seal, verify
 from .scan import load, scan
 from .trial import git
@@ -77,7 +78,26 @@ def release(root, row, role, folder, scanner, key, arch):
     sha = git(root, "rev-parse", "HEAD")
     tag = f"pf-candidate:{sha}-{time.time_ns()}-1"
     try:
-        build(root, sha, row, WORKFLOW + "@" + "b" * 40, folder, tag, architecture=arch)
+        record = build(
+            root,
+            sha,
+            row,
+            workflow_path(row) + "@" + "b" * 40,
+            folder,
+            tag,
+            architecture=arch,
+        )
+        # B04 models the historical preview trust from the paired fleet fixture.
+        # No hosted workflow runs here. Marked records cannot enter publication.
+        require(
+            row["repository"].startswith("example-enterprise/"), "Expected B04 fixture"
+        )
+        record["scope"] = "synthetic-b04"
+        record["builder"] = (
+            "platform-factory/platform-workflows/.github/workflows/publish.yml@"
+            + "b" * 40
+        )
+        (folder / "build.json").write_text(json.dumps(record, sort_keys=True))
         proof = scan(folder, scanner, offline=True)
         image = "registry.example/approved/" + name
         raw = manifest(folder / "image.tar")
