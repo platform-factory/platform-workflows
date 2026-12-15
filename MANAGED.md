@@ -57,6 +57,8 @@ does not run Docker, publish an image, issue a signature or prove hosted access.
 
 ## Prepare a private hosted installation
 
+Select the [private signing provider](../platform-factory/installer/signing.md) in your installation profile. GitHub Team is the minimum plan for the private OpenBao and Cloud KMS paths. Both use the same application caller. The optional native path requires GitHub Enterprise Cloud. Follow the [signer and custody guide](SIGNING.md) for key separation, evidence checks and rollback.
+
 These are installation data and caller settings for a **separately reviewed hosted revision**. Keep the shipped candidate and local-only index unchanged. Neither a checkout nor an organization variable grants publishing rights.
 
 1. Configure protected branches and independent platform approvals. Share the private reusable workflow within the adopter organization. The [caller token](https://docs.github.com/en/actions/concepts/security/compromised-runners) is confined to the calling repository. Install a separate GitHub App on the single private `platform-workflows` repository with read-only Contents and Metadata. Give it no write or administration permissions. Never reuse the registration or Argo CD identity.
@@ -66,13 +68,14 @@ These are installation data and caller settings for a **separately reviewed host
 5. Compare the resulting full commit against the expected source and the independently configured [federation condition](https://github.com/platform-factory/platform-bootstrap/tree/main/artifacts). Bind the numeric application repository ID, numeric owner ID, owner login and the exact workflow path and SHA. A changed registration requires a new control revision, caller pin and federation review. Never authorize both revisions during migration.
 
 ```sh
-python3 -B -m trusted_build.managed "$INSTALL/bindings.json" \
+jq -e '.signing' "$PF_CONFIG" > "$INSTALL/signing.json"
+python3 -B -m trusted_build.managed "$INSTALL/bindings.json" --signing "$INSTALL/signing.json" \
   --organization "$ORG" --owner-id "$OWNER_ID" --workflow-id "$WORKFLOW_REPOSITORY_ID" \
   --project "$ARTIFACT_PROJECT" --number "$PROJECT_NUMBER" --registry-revision "$REGISTRY_SHA" \
   --valid-from "$VALID_FROM" --expires "$EXPIRES" > "$INSTALL/registrations.json"
 
 # On the registrar's trusted machine, after review
-ssh-keygen -Y sign -n platform-factory-managed-enrollment-v1 \
+ssh-keygen -Y sign -n platform-factory-managed-enrollment-v2 \
   -f "$REGISTRAR_KEY" "$INSTALL/registrations.json"
 
 # On the installer, using only the independently verified public key
@@ -101,13 +104,14 @@ jobs:
       actions: read
       contents: read
       id-token: write
-      attestations: write
     uses: OWNER/platform-workflows/.github/workflows/publish.yml@FULL_COMMIT
     secrets:
       PF_WORKFLOW_APP_PRIVATE_KEY: ${{ secrets.PF_WORKFLOW_APP_PRIVATE_KEY }}
 ```
 
-The hosted publisher uses [artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations). Private callers on GitHub.com require GitHub Enterprise Cloud for this feature. Keep publishing paused if the target plan cannot sign and retain the required evidence. Verify one live private publication and refusal of an unregistered application before adoption. The unit tests use temporary keys and synthetic run metadata only.
+For both Team providers, add the verified signing public key PEM as the caller variable `PF_SIGNING_PUBLIC_KEY`. The registrar pins its fingerprint in the enrollment. The workflow will only contact the approved HTTPS endpoint. No KMS credentials, Transit token or receipt key belong in Actions.
+
+For the explicit `github-native` enrollment only, change the caller to `publish-native.yml` at the same reviewed commit and add `attestations: write` to that job. This uses [private GitHub attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations). Update the exact workflow path in the federation condition. Switching providers requires new enrollment and review. A missing provider or failed signature blocks publication.
 
 ## Source contract
 
@@ -133,7 +137,7 @@ separately. Image package inventory alone cannot establish complete language cov
 ## Verify the handoff
 
 1. Resolve this workflow's exact SHA from the run attempt. The caller needs
-   actions read, contents read, ID token write and attestations write. Compare its
+   actions read, contents read and ID token write. Only native signing needs attestations write. Compare its
    full pin and the provider condition with the independent cutover plan in
    platform-bootstrap/artifacts. The reusable workflow source must be readable by
    the hosted runner. Verify this separately for private installations.
@@ -149,7 +153,7 @@ separately. Image package inventory alone cannot establish complete language cov
    recipe, resolved patch, base digests, scan, inventory and archive digests.
    An incomplete run is ineligible even if a push completed.
 4. Use [archive.archive](trusted_build/archive.py) under independent custody to
-   verify the attestation via gh and retain the matching raw reports, statement,
+   verify the selected provider proof and retain the matching raw reports, statement,
    bundle and signed receipt on a protected filesystem. Select the expected fields
    using the current registry binding, trusted build and workflow pins, and raw
    report hashes. Require a successful, authenticated run readback. The protected
@@ -166,7 +170,7 @@ separately. Image package inventory alone cannot establish complete language cov
 ## Local checks
 
 ```sh
-python3 -m pip install PyYAML==6.0.3 cryptography==46.0.7
+python3 -m pip install -r signing-requirements.txt
 python3 -B -m unittest discover -s tests
 actionlint .github/workflows/*.yml
 ```

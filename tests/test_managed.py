@@ -36,6 +36,12 @@ class Managed(unittest.TestCase):
             "number": "123123",
             "registry_revision": "d" * 40,
             "workflow_id": "8008",
+            "signing": {
+                "provider": "openbao",
+                "endpoint": "https://sign.atlas.example/v1/sign",
+                "keyRef": "openbao://atlas",
+                "keySHA256": "a" * 64,
+            },
             "valid_from": "2026-10-01T00:00:00Z",
             "expires": "2027-10-01T00:00:00Z",
         }
@@ -70,6 +76,7 @@ class Managed(unittest.TestCase):
         trial.git(self.root, "commit", "-qm", "Signed synthetic registration")
         sha = trial.git(self.root, "rev-parse", "HEAD")
         return {
+            "PF_CONTROL_WORKFLOW": "publish.yml",
             "GITHUB_REPOSITORY": "atlas/record-api",
             "GITHUB_REPOSITORY_ID": "6001",
             "GITHUB_REPOSITORY_OWNER_ID": "111",
@@ -98,6 +105,7 @@ class Managed(unittest.TestCase):
             ("CONTROL_ID", "123"),
             ("APPROVED_WORKFLOW_SHA", "e" * 40),
             ("GITHUB_REF", "refs/heads/topic"),
+            ("PF_CONTROL_WORKFLOW", "publish-native.yml"),
             ("CONTROL_SHA", "main"),
         ):
             with self.subTest(field=field), self.assertRaises(ValueError):
@@ -150,6 +158,8 @@ class Managed(unittest.TestCase):
             managed.validate({"version": 1, "registrations": []})
         for change in (
             {"version": 1},
+            {"version": 2},
+            {"signing": dict(self.config["signing"], provider="github-native")},
             {"scope": "local-only"},
             {"workflowRepositoryId": "0"},
             {"validFrom": "2029-01-01T00:00:00Z"},

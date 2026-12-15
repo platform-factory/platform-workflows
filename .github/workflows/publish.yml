@@ -13,6 +13,9 @@ on:
 
 permissions: {}
 
+env:
+  PF_CONTROL_WORKFLOW: publish.yml
+
 jobs:
   resolve:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -132,7 +135,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      attestations: write
     env:
       CONTROL_SHA: ${{ needs.resolve.outputs.sha }}
       CONTROL_ID: ${{ vars.PF_WORKFLOW_REPOSITORY_ID }}
@@ -208,22 +210,19 @@ jobs:
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
           DIGEST="$digest" python3 -B -m trusted_build.publish predicate
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: Attest actual pushed manifest and evidence
+      - name: Authenticate the run to the enrolled signing service
         id: sign
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ steps.destination.outputs.image }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          predicate-type: https://platform-factory.github.io/build/v1
-          predicate-path: ${{ runner.temp }}/candidate/predicate.json
-          push-to-registry: false
-          create-storage-record: false
+        env:
+          PF_SIGNING_PUBLIC_KEY: ${{ vars.PF_SIGNING_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --only-binary=:all: 'cryptography==46.0.7'
+          python3 -B -m trusted_build.request_signature
       - name: Retain evidence pending independent archival
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ steps.sign.outputs.bundle-path }}
             ${{ runner.temp }}/candidate/*.json*
           if-no-files-found: error
           retention-days: 90

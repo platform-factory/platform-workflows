@@ -44,6 +44,10 @@ class Registered(unittest.TestCase):
                     )
 
                 path, before = select()
+                selected = (
+                    Path(tmp) / "a" / ("src/Api.csproj" if index == 0 else "server.py")
+                )
+                self.assertEqual(selected.stat().st_mode & 0o777, 0o644)
                 self.assertTrue(path.is_relative_to(plan.RECIPES))
                 self.assertTrue(before["bases"])
                 (root / "Dockerfile").write_text("invalid")

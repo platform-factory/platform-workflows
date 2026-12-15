@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          python3 -m pip install --only-binary=:all: 'PyYAML==6.0.3' 'cryptography==46.0.7'
+          python3 -m pip install --only-binary=:all: 'PyYAML==6.0.3' 'cryptography==46.0.7' 'PyJWT==2.12.1' 'requests==2.33.1' 'google-auth==2.49.2'
       - run: python3 -B -m unittest discover -s tests
       - name: Require a signed registration index or the shipped empty state
         run: python3 -B -m trusted_build.managed --check

@@ -11,14 +11,14 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import plan
+from . import bundle, plan
 from .enroll import BINDING, enroll
 
-PURPOSE = "platform-factory-managed-enrollment-v1"
+PURPOSE = "platform-factory-managed-enrollment-v2"
 ID = r"[1-9][0-9]{0,18}"
 
 
-def enrollment(bindings, *, workflow_id, valid_from, expires, **settings):
+def enrollment(bindings, *, workflow_id, valid_from, expires, signing, **settings):
     plan.require(
         isinstance(bindings, list)
         and all(
@@ -44,7 +44,8 @@ def enrollment(bindings, *, workflow_id, valid_from, expires, **settings):
         "validFrom": valid_from,
         "expires": expires,
         "registrations": rows,
-        "version": 2,
+        "version": 3,
+        "signing": signing,
     }
     validate(body)
     return body
@@ -61,10 +62,11 @@ def validate(body, now=None):
             "validFrom",
             "expires",
             "registrations",
+            "signing",
         }
         and body["scope"] == PURPOSE
         and type(body["version"]) is int
-        and body["version"] == 2
+        and body["version"] == 3
         and plan.matches(ID, body["workflowRepositoryId"])
         and isinstance(body["registrations"], list)
         and body["registrations"],
@@ -110,6 +112,7 @@ def validate(body, now=None):
             )
         )
     plan.require(len(identities) == 1, "Mixed installations")
+    bundle.validate_signing(body["signing"], index["registrations"][0]["project"])
     return index
 
 
@@ -192,7 +195,12 @@ def reviewed(root, env, now):
         and env["GITHUB_REPOSITORY_OWNER"] + "/" + row["name"] == row["repository"],
         "Control repository or organization changed",
     )
-    return row
+    record = dict(row, signing=body["signing"])
+    require(
+        env.get("PF_CONTROL_WORKFLOW") == plan.workflow(record).split("/")[-1],
+        "This workflow is not authorized by the signed provider selection",
+    )
+    return record
 
 
 def installed(env):
@@ -214,6 +222,15 @@ if __name__ == "__main__":
     parser.add_argument("--registry-revision", required=True)
     parser.add_argument("--valid-from", required=True)
     parser.add_argument("--expires", required=True)
+    parser.add_argument(
+        "--signing",
+        type=Path,
+        required=True,
+        help="Reviewed signing object from the installation profile",
+    )
     args = vars(parser.parse_args())
+    args["signing"] = json.loads(
+        args["signing"].read_bytes(), object_pairs_hook=plan.unique
+    )
     data = json.loads(args.pop("bindings").read_bytes(), object_pairs_hook=plan.unique)
     print(json.dumps(enrollment(data, **args), indent=2, sort_keys=True))

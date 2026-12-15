@@ -48,7 +48,9 @@ def subject(record):
     )
     require(
         matches(
-            SLUG + r"/platform-workflows/\.github/workflows/publish\.yml@" + SHA,
+            SLUG
+            + r"/platform-workflows/\.github/workflows/publish(?:-native)?\.yml@"
+            + SHA,
             record["builder"],
         ),
         "Invalid workflow identity",

@@ -6,6 +6,8 @@ resolves approved workloads and their central recipes from one registry revision
 The hosted allowlist ships empty. The preview below
 remains available until a separately reviewed trust cutover.
 
+[Team signing and custody](SIGNING.md) supports Cosign with OpenBao or Cloud KMS. The separate [native workflow](.github/workflows/publish-native.yml) is an optional Enterprise Cloud configuration. Select one through signed enrollment.
+
 ## Preview publisher
 
 [Publish Hello World](.github/workflows/publish-hello-world.yml) builds the

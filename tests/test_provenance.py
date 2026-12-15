@@ -4,10 +4,12 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from flow_fixture import setup
+
 from trusted_build.archive import PREDICATE, approved_manifest, archive
 from trusted_build.examples import fixture
-from trusted_build.plan import digest
 from trusted_build.provenance import verify
 
 
@@ -37,12 +39,16 @@ class Verification(unittest.TestCase):
                 verify(forged, key, binding, test=True)
 
     def test_no_receipt_until_archived_and_matched(self):
-        packet, _, expected = fixture(
-            scanDigest=digest(b"scan"),
-            inventoryDigest=digest(b"sbom"),
-            digest=digest(b"manifest"),
+        policy, _, predicate, record, _ = setup(
+            ec.generate_private_key(ec.SECP256R1()), "github-native"
         )
-        record = packet["record"]
+        expected = record
+        options = {
+            "policy": policy,
+            "run_id": "9801",
+            "attempt": "2",
+            "public_pem": None,
+        }
         statement = {
             "predicateType": PREDICATE,
             "subject": [
@@ -51,11 +57,18 @@ class Verification(unittest.TestCase):
                     "digest": {"sha256": record["digest"][7:]},
                 }
             ],
-            "predicate": dict(record, image=record["candidateImage"]),
+            "predicate": predicate,
         }
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch("trusted_build.archive.read_bundle", return_value=statement),
+            patch(
+                "trusted_build.authority.github_evidence",
+                side_effect=ValueError("failed attempt"),
+            ) as run,
+            patch(
+                "trusted_build.authority.registry_evidence", return_value=b"manifest"
+            ),
         ):
             root = Path(tmp)
             (root / "findings.json").write_bytes(b"scan")
@@ -65,14 +78,15 @@ class Verification(unittest.TestCase):
             private = Ed25519PrivateKey.generate()
             args = root, bundle, record, private, root / "protected"
             with self.assertRaises(ValueError):
-                archive(*args, successful_run=False)
+                archive(*args, **options)
             self.assertFalse((root / "protected").exists())
-            receipt = archive(*args, successful_run=True)
+            run.side_effect = None
+            receipt = archive(*args, **options)
             self.assertEqual(verify(receipt, private.public_key(), expected), record)
-            self.assertEqual(receipt, archive(*args, successful_run=True))
+            self.assertEqual(receipt, archive(*args, **options))
             (root / "image.spdx.json").write_bytes(b"changed")
             with self.assertRaises(ValueError):
-                archive(*args, successful_run=True)
+                archive(*args, **options)
             approved_manifest(record, record["image"], b"manifest")
             for name, value in [
                 (record["candidateImage"], b"manifest"),

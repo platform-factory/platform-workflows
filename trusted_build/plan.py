@@ -172,6 +172,12 @@ def git(root, *args):
 def workflow(row):
     owner = row["repository"].split("/")[0]
     require(matches(SLUG, owner), "Invalid workflow owner")
+    if "signing" in row:
+        from .bundle import validate_signing
+
+        validate_signing(row["signing"], row["project"])
+        if row["signing"]["provider"] == "github-native":
+            return f"{owner}/platform-workflows/.github/workflows/publish-native.yml"
     return f"{owner}/{WORKFLOW_PATH}"
 
 
@@ -231,6 +237,9 @@ def inputs(root, revision, row, builder, context):
             dest = context / name
             dest.parent.mkdir(exist_ok=True, parents=True)
             dest.write_bytes(git(root, "cat-file", "blob", oid))
+            # Non-root application users need read access to files copied into
+            # the image even when the operator uses a restrictive local umask.
+            dest.chmod(0o644)
     binding = {
         k: row[k]
         for k in (
