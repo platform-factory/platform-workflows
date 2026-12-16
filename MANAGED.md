@@ -170,7 +170,8 @@ separately. Image package inventory alone cannot establish complete language cov
 ## Local checks
 
 ```sh
-python3 -m pip install -r signing-requirements.txt
+python3 -m pip install --only-binary=:all: -r signing-requirements.txt
+python3 -m pip check
 python3 -B -m unittest discover -s tests
 actionlint .github/workflows/*.yml
 ```
