@@ -1,5 +1,15 @@
 # Platform delivery workflows
 
+The [registered builder](MANAGED.md) is an opt-in migration candidate for centrally
+managed application builds. [Local enrollment](MANAGED.md#enroll-a-local-installation)
+resolves approved workloads and their central recipes from one registry revision.
+The hosted allowlist ships empty. The preview below
+remains available until a separately reviewed trust cutover.
+
+[Team signing and custody](SIGNING.md) supports Cosign with OpenBao or Cloud KMS. The separate [native workflow](.github/workflows/publish-native.yml) is an optional Enterprise Cloud configuration. Select one through signed enrollment.
+
+## Preview publisher
+
 [Publish Hello World](.github/workflows/publish-hello-world.yml) builds the
 `platform-factory/hello-world` Dockerfile for Linux amd64, checks both HTTP endpoints
 and scans the image before publishing it to Artifact Registry. Only a push to

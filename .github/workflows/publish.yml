@@ -1,0 +1,228 @@
+name: Build a registered application
+
+on:
+  workflow_call:
+    secrets:
+      PF_WORKFLOW_APP_PRIVATE_KEY:
+        required: true
+        description: Dedicated GitHub App installed only on this organization's platform-workflows repository
+    outputs:
+      image:
+        description: Signed restricted candidate
+        value: ${{ jobs.publish.outputs.image }}
+
+permissions: {}
+
+env:
+  PF_CONTROL_WORKFLOW: publish.yml
+
+jobs:
+  resolve:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      - id: pin
+        name: Locate this exact reusable workflow in the trusted run metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_WORKFLOW_SHA: ${{ vars.PF_WORKFLOW_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY_OWNER" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || exit 1
+          [[ "$GITHUB_REPOSITORY_OWNER_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_REPOSITORY_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$APPROVED_WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ && "$APPROVED_WORKFLOW_SHA" != 0000000000000000000000000000000000000000 ]] || exit 1
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" |
+            jq -er --arg path "$GITHUB_REPOSITORY_OWNER/platform-workflows/.github/workflows/publish.yml@" '
+              select(.event == "push" and .head_branch == "main" and .head_sha == env.GITHUB_SHA
+                and (.id | tostring) == env.GITHUB_RUN_ID and (.run_attempt | tostring) == env.GITHUB_RUN_ATTEMPT
+                and .repository.private == true and .repository.full_name == env.GITHUB_REPOSITORY
+                and .repository.owner.login == env.GITHUB_REPOSITORY_OWNER
+                and (.repository.owner.id | tostring) == env.GITHUB_REPOSITORY_OWNER_ID
+                and (.repository.id | tostring) == env.GITHUB_REPOSITORY_ID) |
+              [.referenced_workflows[] | select(.path | contains("/platform-workflows/.github/workflows/publish.yml@"))] |
+              select(length == 1) | .[0] | select(.path == ($path + .sha)) | .sha')
+          [[ "$sha" == "$APPROVED_WORKFLOW_SHA" ]] || exit 1
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    env:
+      CONTROL_SHA: ${{ needs.resolve.outputs.sha }}
+      CONTROL_ID: ${{ vars.PF_WORKFLOW_REPOSITORY_ID }}
+      APPROVED_WORKFLOW_SHA: ${{ vars.PF_WORKFLOW_SHA }}
+    outputs:
+      id: ${{ steps.archive.outputs.artifact-id }}
+      checksum: ${{ steps.check.outputs.checksum }}
+    steps:
+      - id: reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.PF_WORKFLOW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PF_WORKFLOW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: platform-workflows
+          permission-contents: read
+      - name: Verify the private control repository before checkout
+        env:
+          GH_TOKEN: ${{ steps.reader.outputs.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CONTROL_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          gh api installation/repositories | jq -e '
+            .total_count == 1 and (.repositories | length) == 1 and
+            (.repositories[0] | .private == true and .archived == false
+              and .full_name == (env.GITHUB_REPOSITORY_OWNER + "/platform-workflows")
+              and (.owner.id | tostring) == env.GITHUB_REPOSITORY_OWNER_ID
+              and (.id | tostring) == env.CONTROL_ID)' >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          token: ${{ steps.reader.outputs.token }}
+          repository: ${{ github.repository_owner }}/platform-workflows
+          ref: ${{ env.CONTROL_SHA }}
+          persist-credentials: false
+          path: control
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: application
+      - name: Build from immutable source with the central recipe
+        working-directory: control
+        run: |
+          set -euo pipefail
+          python3 -m pip install --only-binary=:all: PyYAML==6.0.3
+          python3 -B -m trusted_build.build
+      - id: check
+        name: Verify scanner, require inventory and block unscored or high findings
+        working-directory: control
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 120 https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64 -o "$RUNNER_TEMP/osv-scanner"
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/osv-scanner"
+          python3 -B -m trusted_build.scan "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/osv-scanner"
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum *.json *.status image.tar > SHA256SUMS
+          echo "checksum=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Retain diagnostic reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: failed-scan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/*.json*
+          retention-days: 14
+      - id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CONTROL_SHA: ${{ needs.resolve.outputs.sha }}
+      CONTROL_ID: ${{ vars.PF_WORKFLOW_REPOSITORY_ID }}
+      APPROVED_WORKFLOW_SHA: ${{ vars.PF_WORKFLOW_SHA }}
+    outputs:
+      image: ${{ steps.destination.outputs.image }}@${{ steps.push.outputs.digest }}
+    steps:
+      - id: reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.PF_WORKFLOW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PF_WORKFLOW_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: platform-workflows
+          permission-contents: read
+      - name: Verify the private control repository before checkout
+        env:
+          GH_TOKEN: ${{ steps.reader.outputs.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CONTROL_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          gh api installation/repositories | jq -e '
+            .total_count == 1 and (.repositories | length) == 1 and
+            (.repositories[0] | .private == true and .archived == false
+              and .full_name == (env.GITHUB_REPOSITORY_OWNER + "/platform-workflows")
+              and (.owner.id | tostring) == env.GITHUB_REPOSITORY_OWNER_ID
+              and (.id | tostring) == env.CONTROL_ID)' >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          token: ${{ steps.reader.outputs.token }}
+          repository: ${{ github.repository_owner }}/platform-workflows
+          ref: ${{ env.CONTROL_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate/
+          digest-mismatch: error
+      - name: Verify archive and destination before authentication
+        id: destination
+        env:
+          CHECKSUM: ${{ needs.build.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          [[ "$CHECKSUM" =~ ^[a-f0-9]{64}$ ]] || exit 1
+          (cd "$RUNNER_TEMP/candidate" && echo "$CHECKSUM  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS)
+          python3 -B -m trusted_build.publish prepare
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: auth
+        with:
+          project_id: ${{ steps.destination.outputs.project }}
+          workload_identity_provider: ${{ steps.destination.outputs.provider }}
+          service_account: ${{ steps.destination.outputs.publisher }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Push to restricted candidates
+        id: push
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          TAG: ${{ steps.destination.outputs.tag }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/auth"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'docker logout us-central1-docker.pkg.dev >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin us-central1-docker.pkg.dev
+          unset ACCESS_TOKEN
+          docker push "$TAG" | tee "$RUNNER_TEMP/push.log"
+          digest=$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) .*$/\1/p' "$RUNNER_TEMP/push.log")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          DIGEST="$digest" python3 -B -m trusted_build.publish predicate
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Authenticate the run to the enrolled signing service
+        id: sign
+        env:
+          PF_SIGNING_PUBLIC_KEY: ${{ vars.PF_SIGNING_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --only-binary=:all: 'cryptography==46.0.7'
+          python3 -B -m trusted_build.request_signature
+      - name: Retain evidence pending independent archival
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate/*.json*
+          if-no-files-found: error
+          retention-days: 90
