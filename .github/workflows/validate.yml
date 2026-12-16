@@ -7,20 +7,14 @@ permissions:
   contents: read
 jobs:
   validation:
-    name: verify registered builds
+    name: verify image builds
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install the same pinned dependencies as the signer
+      - name: Run the publishing workflow's own shell gates offline
         run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/signing"
-          "$RUNNER_TEMP/signing/bin/python" -m pip install --only-binary=:all: -r signing-requirements.txt
-          "$RUNNER_TEMP/signing/bin/python" -m pip check
-      - name: Exercise the offline build and signing contracts
-        run: '"$RUNNER_TEMP/signing/bin/python" -B -m unittest discover -s tests'
-      - name: Require a signed registration index or the shipped empty state
-        run: '"$RUNNER_TEMP/signing/bin/python" -B -m trusted_build.managed --check'
+          python3 -m pip install 'PyYAML==6.0.3'
+          python3 -B -m unittest discover -s tests

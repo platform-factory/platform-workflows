@@ -1,14 +1,8 @@
 # Platform delivery workflows
 
-The [registered builder](MANAGED.md) is an opt-in migration candidate for centrally
-managed application builds. [Local enrollment](MANAGED.md#enroll-a-local-installation)
-resolves approved workloads and their central recipes from one registry revision.
-The hosted allowlist ships empty. The preview below
-remains available until a separately reviewed trust cutover.
+One workflow builds a container from its Dockerfile, tests it, scans it and publishes it. It supports Hello World only. Support for other services comes next. A signed builder for managed releases is [archived](https://github.com/platform-factory/platform-factory/blob/main/docs/production-controls.md).
 
-[Team signing and custody](SIGNING.md) supports Cosign with OpenBao or Cloud KMS. The separate [native workflow](.github/workflows/publish-native.yml) is an optional Enterprise Cloud configuration. Select one through signed enrollment.
-
-## Preview publisher
+## Publisher
 
 [Publish Hello World](.github/workflows/publish-hello-world.yml) builds the
 `platform-factory/hello-world` Dockerfile for Linux amd64, checks both HTTP endpoints

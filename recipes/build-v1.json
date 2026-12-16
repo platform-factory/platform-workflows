@@ -1,4 +1,0 @@
-{
-  "dotnet": {"10": ["http"]},
-  "python": {"3.13": ["http", "worker", "job", "cronjob"]}
-}
