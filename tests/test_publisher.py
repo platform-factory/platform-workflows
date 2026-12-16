@@ -8,10 +8,30 @@ from unittest.mock import patch
 
 import yaml
 
+from ops.openbao_trial import PINS
 from trusted_build import plan, publish, trial
 
 
 class CentralPublication(unittest.TestCase):
+    def test_publisher_and_openbao_match_the_signing_dependencies(self):
+        requirements = (plan.ROOT / "signing-requirements.txt").read_text().splitlines()
+        (pin,) = [line for line in requirements if line.startswith("cryptography==")]
+        workflows = plan.ROOT / ".github/workflows"
+        jobs = yaml.load(
+            (workflows / "publish.yml").read_text(), Loader=yaml.BaseLoader
+        )["jobs"]
+        (sign,) = [
+            step for step in jobs["publish"]["steps"] if step.get("id") == "sign"
+        ]
+        self.assertIn(f"pip install --only-binary=:all: '{pin}'", sign["run"])
+        self.assertIn(
+            "-r signing-requirements.txt", (workflows / "validate.yml").read_text()
+        )
+        (wheel,) = [name for name in PINS if name.startswith("cryptography-")]
+        self.assertTrue(wheel.startswith(pin.replace("==", "-") + "-"))
+        self.assertRegex(PINS[wheel], r"^[a-f0-9]{64}$")
+        self.assertIn(pin, (plan.ROOT / "ops/OPENBAO.md").read_text())
+
     def test_resolve_requires_unique_actual_run_pin(self):
         jobs = yaml.load(
             (plan.ROOT / ".github/workflows/publish.yml").read_text(),

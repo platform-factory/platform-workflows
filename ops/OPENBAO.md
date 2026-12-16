@@ -12,7 +12,7 @@ curl -fsSL https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-li
 curl -fsSL https://github.com/openbao/openbao/releases/download/v2.7.3/openbao_2.7.3_linux_arm64.tar.gz -o "$tools/bao.tgz"
 python3 -I -m pip download --platform musllinux_1_2_aarch64 --implementation cp \
   --python-version 3.13 --abi cp313 --only-binary=:all: --dest "$tools" \
-  cryptography==46.0.7 cffi==2.0.0 pycparser==3.0
+  cryptography==51.0.1 cffi==2.0.0 pycparser==3.0
 docker pull --platform linux/arm64 python@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
 ```
 

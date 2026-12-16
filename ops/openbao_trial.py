@@ -19,7 +19,7 @@ MANIFEST = "e4dcc09b7951be50edb3d2e10c9973d6577298b85460d77d3e431cb26e6db65b"
 PINS = {
     "cosign": "bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334",
     "bao.tgz": "b505b07af4206fdf0e81b747fcb7e9e63f2c2b05e26ead973cce62d0ed07d0e0",
-    "cryptography-46.0.7-cp311-abi3-musllinux_1_2_aarch64.whl": "91bbcb08347344f810cbe49065914fe048949648f6bd5c2519f34619142bbe85",
+    "cryptography-51.0.1-cp311-abi3-musllinux_1_2_aarch64.whl": "4378e87a8501905bbc787de83e54bc6e443e414733a761d121f565d6627d75ac",
     "cffi-2.0.0-cp313-cp313-musllinux_1_2_aarch64.whl": "d9b29c1f0ae438d5ee9acb31cadee00a58c46cc9c0b2f9038c6b0b3470877a8c",
     "pycparser-3.0-py3-none-any.whl": "b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992",
 }

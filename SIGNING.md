@@ -25,7 +25,8 @@ No account should receive all roles. Review inherited access and apply the [arti
 Use clean, immutable Linux checkouts of the approved enrolled workflow commit on the signer and custodian. Use Git, OpenSSH, Python 3.11+ and a virtual environment outside the checkout. Select the trust inputs independently of any publisher output. Authorize an exact workflow commit, registry revision, registrar key and artifact project number before preparing the file.
 
 ```sh
-python3 -m pip install -r signing-requirements.txt
+python3 -m pip install --only-binary=:all: -r signing-requirements.txt
+python3 -m pip check
 umask 077
 python3 -B -m trusted_build.managed --check
 test "$(git rev-parse HEAD)" = "$APPROVED_WORKFLOW_SHA"
