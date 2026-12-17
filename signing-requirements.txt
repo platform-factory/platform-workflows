@@ -1,6 +1,0 @@
-PyYAML==6.0.3
-jsonschema==4.23.0
-google-auth[requests]==2.49.2
-requests==2.33.1
-cryptography==51.0.1
-PyJWT==2.15.1
