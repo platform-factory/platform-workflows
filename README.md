@@ -7,13 +7,11 @@ One workflow builds a container from its Dockerfile, tests it, scans it and publ
 [Publish Hello World](.github/workflows/publish-hello-world.yml) builds the
 `platform-factory/hello-world` Dockerfile for Linux amd64, checks both HTTP endpoints
 and scans the image before publishing it to Artifact Registry. Only a push to
-`main` in that repository can run either job. No deployment files are edited.
+`main` in that repository can run either job. This workflow edits no deployment files.
 
 ## Where publication ends
 
-The [Hello World caller](https://github.com/platform-factory/hello-world/blob/main/.github/workflows/publish.yml) skips pushes confined to `k8s/`. A documentation change outside that directory on main can still trigger a build. Publication writes an image to the shared registry. It leaves each environment’s release selection in [platform-config](https://github.com/platform-factory/platform-config/tree/main/fleet) unchanged.
-
-A release pairs that image digest with the workload commit containing the target overlay. That commit can be newer than the source commit used for the image build. Preserve both references when reviewing a promotion.
+The [Hello World caller](https://github.com/platform-factory/hello-world/blob/main/.github/workflows/publish.yml) skips pushes confined to `k8s/`. A documentation change outside that directory on main can still trigger a build. This workflow writes an image to the shared registry and returns its tag. The caller’s own `release-dev` job then commits that tag to `k8s/dev`, which releases it to dev. Staging and production change by pull request in the workload repository.
 
 ## Connect the caller
 
@@ -54,8 +52,8 @@ The run summary reports the registry digest. Downstream jobs can use
 `us-central1-docker.pkg.dev/PROJECT_ID/workloads/hello-world@sha256:…`
 reference. The `digest` output includes the `sha256:` prefix. The `tag` output
 combines the first 12 source commit characters with the UTC build time,
-for example `a1b2c3d4e5f6-20260101T090000Z`. Promote that same digest through
-the workload repository's environment overlays.
+for example `a1b2c3d4e5f6-20260101T090000Z`. The caller uses
+`tag` to release to dev, and promotions copy the same tag.
 
 ## Restrict publication
 
