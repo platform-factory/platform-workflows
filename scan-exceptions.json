@@ -1,0 +1,8 @@
+[
+  {
+    "id": "UBUNTU-CVE-2026-120664",
+    "package": "openssl",
+    "reason": "No Ubuntu release has a fix. OpenSSL rates it low and Ubuntu medium: a crafted certificate can use up CPU time. Hello World serves plain HTTP and only checks certificates when it sends telemetry to the collector inside the cluster.",
+    "expires": "2027-01-23"
+  }
+]
