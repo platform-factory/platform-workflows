@@ -97,6 +97,19 @@ findings, exit codes and archive checksum. The workflow requests 14 days of
 retention for evidence and one day for the approved image archive. Rebuild
 after updating the base image or resolving a finding.
 
+### Accept a finding for a limited time
+
+A serious finding with no fix would otherwise stop every release. Add an entry to [`scan-exceptions.json`](scan-exceptions.json) by pull request:
+
+| Field | Value |
+| --- | --- |
+| `id` | The exact finding ID in the scan report |
+| `package` | The package it was found in |
+| `reason` | Why publishing is acceptable for now |
+| `expires` | A date (UTC) at most 30 days away. From that day the finding blocks again. |
+
+The workflow reads this list from `main` when it builds, so a new entry needs no new workflow pin or trust policy change. Anyone who can merge to `main` here can therefore accept a finding: review an entry as carefully as the workflow. Every active exception appears as a warning on the run, and the list is saved with the scan evidence. Remove an entry once a fixed base image is available.
+
 Run the offline checks with Python 3, PyYAML, Bash, jq and actionlint installed.
 
 ```sh

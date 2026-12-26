@@ -85,6 +85,18 @@ jobs:
           scan json findings.json
           scan spdx-2-3 image.spdx.json
 
+      # Read from main, not from this workflow's pinned commit, so accepting or
+      # withdrawing an exception needs one reviewed change in this repository.
+      - name: Fetch the current scan exceptions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            'repos/platform-factory/platform-workflows/contents/scan-exceptions.json?ref=main' \
+            > "$RUNNER_TEMP/evidence/scan-exceptions.json"
+
       - name: Require Ubuntu inventory and block high or unscored findings
         id: policy
         shell: bash
@@ -101,9 +113,21 @@ jobs:
             test "$(cat image.spdx.json.status)" = 0
           else
             echo "::warning::OSV reported $count findings. Review the scan evidence."
-            jq -e 'all(.results[].packages[] | select(.vulnerabilities | length > 0);
-              ([.vulnerabilities[].id] - [.groups[].ids[]] | length == 0) and
-              all(.groups[]; .max_severity | tonumber | . >= 0 and . < 7))' findings.json
+            # An exception counts only for its own package, with a reason, before its
+            # expiry date, and when that date is at most 30 days away.
+            jq '(now | strftime("%Y-%m-%d")) as $today
+              | (now + 30 * 86400 | strftime("%Y-%m-%d")) as $latest
+              | map(select((.reason | length > 0) and .expires > $today and .expires <= $latest))
+              ' scan-exceptions.json > active-exceptions.json
+            jq -r '.[] | "::warning::Active scan exception: \(.id) in \(.package) until \(.expires)"' active-exceptions.json
+            jq -e --slurpfile active active-exceptions.json '
+              all(.results[].packages[] | select(.vulnerabilities | length > 0);
+                .package.name as $name
+                | [$active[0][] | select(.package == $name) | .id] as $accepted
+                | ([.vulnerabilities[].id] - [.groups[].ids[]] | length == 0) and
+                  all(.groups[];
+                    ((.ids | length > 0) and (.ids - $accepted | length == 0)) or
+                    (.max_severity | tonumber | . >= 0 and . < 7)))' findings.json
           fi
 
       - name: Retain scan results even if policy blocks publication
