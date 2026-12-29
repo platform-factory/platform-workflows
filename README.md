@@ -121,7 +121,7 @@ actionlint .github/workflows/publish-hello-world.yml
 
 The publisher signs the pushed manifest digest with GitHub artifact attestations. It also saves a separate bundle for 90 days. The build job still has only read access. The caller must grant `attestations: write` and the federation condition must match its reviewed workflow pin. A push can succeed before signing fails. Reject a candidate if the workflow failed, the attestation is missing, or verification fails.
 
-Download the `hello-world-provenance-*` artifact from the successful run. Verify a digest-qualified reference with the authenticated registry client and the GitHub CLI. Use the independently approved **build** commit as `SOURCE_SHA`, even if a later commit selected the image for an overlay.
+Download the `hello-world-provenance-*` artifact from the successful run. Verify a digest-qualified reference with the authenticated registry client and the GitHub CLI. Use the independently approved **build** commit as `SOURCE_SHA`, even if a later commit put the image in an environment's `values.yaml`.
 
 ```sh
 gh attestation verify "oci://$IMAGE" --repo platform-factory/hello-world \
