@@ -59,15 +59,20 @@ for example `a1b2c3d4e5f6-20260101T090000Z`. The caller uses
 
 1. Require review of changes to the workflow, caller and Dockerfile on protected
    branches. Allow the caller to use this reusable workflow in GitHub Actions.
-2. Grant the dedicated publisher `roles/artifactregistry.writer` on the
-   `workloads` repository only. The role covers every image in that repository.
-   Give this account no platform administration or Terraform state access.
-3. Configure [Workload Identity Federation](https://github.com/google-github-actions/auth)
-   for the GitHub Actions issuer. Grant `roles/iam.workloadIdentityUser` on the
-   publisher only to the caller's mapped repository identity in a dedicated pool.
-   Restrict the provider using the numeric owner and repository IDs, event, branch
+2. Create the `workloads` repository, the dedicated publisher account and a
+   dedicated [Workload Identity Federation](https://github.com/google-github-actions/auth)
+   pool by hand. Give the publisher no platform administration or Terraform state access.
+3. Declare who may publish in [platform-access](https://github.com/platform-factory/platform-access),
+   in [images/publish.yaml](https://github.com/platform-factory/platform-access/blob/main/images/publish.yaml).
+   The management cluster applies that file when an administrator syncs it.
+   It grants the publisher `roles/artifactregistry.writer` on the `workloads`
+   repository only. The role covers every image in that repository. It grants
+   `roles/iam.workloadIdentityUser` on the publisher only to the caller's mapped
+   repository identity in the pool. Its provider trusts the GitHub Actions issuer,
+   restricted using the numeric owner and repository IDs, event, branch
    and [reusable workflow identity](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows).
    Substitute the IDs and the same SHA used by the caller in this example.
+   The check in platform-access accepts only the layout used in `images/publish.yaml`.
 
 ```text
 assertion.repository_owner_id == 'OWNER_ID' &&
@@ -77,8 +82,18 @@ assertion.ref == 'refs/heads/main' &&
 assertion.job_workflow_ref == 'platform-factory/platform-workflows/.github/workflows/publish-hello-world.yml@WORKFLOW_COMMIT'
 ```
 
-Keep the trust policy and caller pin in sync when upgrading. The build job has
-read access to the source. A separate runner verifies the archive checksum and
+A new commit of the publish workflow needs these steps, in this order.
+
+1. Merge the workflow change here.
+2. Put the new commit in `images/publish.yaml` in platform-access and merge it.
+   An administrator then syncs the Argo CD application `access-images` on the
+   management cluster at that exact merged platform-access commit.
+   [Change access](https://github.com/platform-factory/platform-access#change-access) has the commands.
+3. Put the same workflow commit in the calling workflow.
+
+Publishing fails between steps 2 and 3, while the rule and the caller differ.
+
+The build job has read access to the source. A separate runner verifies the archive checksum and
 uses a ten-minute access token for [Docker authentication](https://docs.cloud.google.com/artifact-registry/docs/docker/authentication).
 The publish job never runs the application. Neither job takes a service account key.
 
