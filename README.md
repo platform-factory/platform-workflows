@@ -59,9 +59,11 @@ for example `a1b2c3d4e5f6-20260101T090000Z`. The caller uses
 
 1. Require review of changes to the workflow, caller and Dockerfile on protected
    branches. Allow the caller to use this reusable workflow in GitHub Actions.
-2. Create the `workloads` repository, the dedicated publisher account and a
+2. Create the `workloads` repository, the dedicated publisher account, a
    dedicated [Workload Identity Federation](https://github.com/google-github-actions/auth)
-   pool by hand. Give the publisher no platform administration or Terraform state access.
+   pool and its provider, `publish`, by hand. The management cluster can change the
+   provider later, but it cannot create it. Give the publisher no platform
+   administration or Terraform state access.
 3. Declare who may publish in [platform-access](https://github.com/platform-factory/platform-access),
    in [images/publish.yaml](https://github.com/platform-factory/platform-access/blob/main/images/publish.yaml).
    The management cluster applies that file when an administrator syncs it.
@@ -75,11 +77,11 @@ for example `a1b2c3d4e5f6-20260101T090000Z`. The caller uses
    The check in platform-access accepts only the layout used in `images/publish.yaml`.
 
 ```text
-assertion.repository_owner_id == 'OWNER_ID' &&
-assertion.repository_id == 'HELLO_WORLD_ID' &&
-assertion.event_name == 'push' &&
-assertion.ref == 'refs/heads/main' &&
-assertion.job_workflow_ref == 'platform-factory/platform-workflows/.github/workflows/publish-hello-world.yml@WORKFLOW_COMMIT'
+assertion.repository_owner_id=='OWNER_ID'
+&& assertion.repository_id=='HELLO_WORLD_ID'
+&& assertion.ref=='refs/heads/main'
+&& assertion.event_name=='push'
+&& assertion.job_workflow_ref=='platform-factory/platform-workflows/.github/workflows/publish-hello-world.yml@WORKFLOW_COMMIT'
 ```
 
 A new commit of the publish workflow needs these steps, in this order.
