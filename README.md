@@ -174,4 +174,6 @@ gh attestation verify "oci://$IMAGE" --repo platform-factory/hello-world \
   --deny-self-hosted-runners --bundle "$BUNDLE"
 ```
 
+For any other service, put its name in place of `hello-world` in the artifact and in `--repo`, and name `publish-service.yml` as the signer workflow.
+
 Check scan results independently. The bundle covers build provenance. Existing releases need their own evidence. This step does not enforce cluster admission or change release selection.
