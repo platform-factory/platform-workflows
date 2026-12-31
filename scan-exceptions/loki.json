@@ -1,0 +1,62 @@
+[
+  {
+    "id": "GO-2022-0635",
+    "package": "github.com/aws/aws-sdk-go",
+    "reason": "It is about the s3crypto part, which is not in Loki's program. There is no fixed version.",
+    "expires": "2027-01-28"
+  },
+  {
+    "id": "GO-2022-0646",
+    "package": "github.com/aws/aws-sdk-go",
+    "reason": "It is about the s3crypto part, which is not in Loki's program. There is no fixed version.",
+    "expires": "2027-01-28"
+  },
+  {
+    "id": "GO-2026-6859",
+    "package": "stdlib",
+    "reason": "Loki 3.7.11 is the newest release and does not have the fix. A certain request can crash the program, which then starts again. Only Grafana, the collector and the receiver can connect to Loki.",
+    "expires": "2027-01-28"
+  },
+  {
+    "id": "GO-2026-7037",
+    "package": "stdlib",
+    "reason": "Loki 3.7.11 is the newest release and does not have the fix. A header made for it can use up memory. Only Grafana, the collector and the receiver can connect to Loki.",
+    "expires": "2027-01-28"
+  },
+  {
+    "id": "GO-2026-7039",
+    "package": "stdlib",
+    "reason": "Loki 3.7.11 is the newest release and does not have the fix. A form made for it can use up memory. Only Grafana, the collector and the receiver can connect to Loki.",
+    "expires": "2027-01-28"
+  },
+  {
+    "id": "GO-2026-7049",
+    "package": "stdlib",
+    "reason": "Loki 3.7.11 is the newest release and does not have the fix. It is about connections through an HTTPS proxy, and there is none.",
+    "expires": "2027-01-28"
+  },
+  {
+    "id": "GO-2026-7051",
+    "package": "golang.org/x/net",
+    "reason": "Loki 3.7.11 is the newest release and does not have the fix. A very long host name can use up CPU time. Loki connects only to addresses in its own settings.",
+    "expires": "2027-01-28"
+  },
+  {
+    "id": "GO-2026-7052",
+    "package": "golang.org/x/net",
+    "reason": "Loki 3.7.11 is the newest release and does not have the fix. It needs a hostile server behind the program. Loki connects only to addresses in its own settings.",
+    "expires": "2027-01-28"
+  },
+  {
+    "id": "GO-2026-7051",
+    "package": "stdlib",
+    "reason": "Loki 3.7.11 is the newest release and does not have the fix. A very long host name can use up CPU time. Loki connects only to addresses in its own settings.",
+    "expires": "2027-01-28"
+  },
+  {
+    "id": "GO-2026-7052",
+    "package": "stdlib",
+    "reason": "Loki 3.7.11 is the newest release and does not have the fix. It needs a hostile server behind the program. Loki connects only to addresses in its own settings.",
+    "expires": "2027-01-28"
+  }
+]

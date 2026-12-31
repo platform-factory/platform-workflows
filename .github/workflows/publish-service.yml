@@ -1,0 +1,303 @@
+name: Build, scan and publish a service
+
+# The image is always named after the calling repository, so a service can only publish its own.
+# platform-access lists the repositories that may use this, and which commit of this file.
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        required: true
+        type: string
+      provider:
+        required: true
+        type: string
+      publisher:
+        required: true
+        type: string
+    outputs:
+      image:
+        description: Fully qualified Artifact Registry reference pinned by digest
+        value: ${{ jobs.publish.outputs.image }}
+      digest:
+        description: Registry manifest digest including sha256 prefix
+        value: ${{ jobs.publish.outputs.digest }}
+      tag:
+        description: Short source SHA and UTC build timestamp
+        value: ${{ jobs.publish.outputs.tag }}
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.repository_owner == 'platform-factory' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      archive_id: ${{ steps.archive.outputs.artifact-id }}
+      checksum: ${{ steps.build.outputs.checksum }}
+      tag: ${{ steps.build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Build once
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=${GITHUB_REPOSITORY#*/}
+          [[ "$name" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || exit 1
+          tag="${GITHUB_SHA:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
+          candidate="$name:$tag"
+          docker build --pull --platform linux/amd64 --provenance=false --load -t "$candidate" .
+          # For a packaged program, the image it comes from, from "FROM name:1.2.3@sha256:...". Docker ignores the
+          # version there and uses the digest, so ask the registry whether they belong together. With a second FROM
+          # it is not clear which one the program is from. Empty for a service we write.
+          base=
+          from=$(sed -nE 's/^FROM ([^ ]+:v?[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64})$/\1/p' Dockerfile)
+          if [[ -n "$from" && "$(grep -ciE '^[[:space:]]*FROM[[:space:]]' Dockerfile)" == 1 &&
+                "$(docker buildx imagetools inspect "${from%@*}" --format '{{.Manifest.Digest}}')" == "${from#*@}" ]]; then
+            base=${from%@*}
+          fi
+          cd "$RUNNER_TEMP"
+          docker save --output image.tar "$candidate"
+          checksum=$(sha256sum image.tar | cut -d' ' -f1)
+          printf 'checksum=%s\ntag=%s\n' "$checksum" "$tag" >> "$GITHUB_OUTPUT"
+          mkdir evidence
+          printf 'source=%s\ntag=%s\narchive_sha256=%s\n' "$GITHUB_SHA" "$tag" "$checksum" > evidence/build.txt
+          printf '%s' "$base" > evidence/base.txt
+
+      - name: Verify OSV-Scanner v2.7.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 120 https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64 -o osv-scanner
+          echo 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  osv-scanner' | sha256sum --check -
+          chmod 700 osv-scanner
+
+      - name: Scan the saved image and generate SPDX
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          # Without settings of our own, the scanner obeys an osv-scanner.toml that it finds in the service's
+          # checkout, and that file can hide findings.
+          : > no-settings.toml
+          # Exit 1 means findings. Treat other nonzero codes as scanner errors.
+          scan() {
+            local rc=0
+            ./osv-scanner scan image --config no-settings.toml --archive --all-packages --format "$1" --output-file "evidence/$2" image.tar || rc=$?
+            if (( rc > 1 )); then return "$rc"; fi
+            echo "$rc" > "evidence/$2.status"
+          }
+          scan json findings.json
+          scan spdx-2-3 image.spdx.json
+
+      # Read from main, not from this workflow's pinned commit, so accepting or
+      # withdrawing an exception needs one reviewed change in this repository. Every service has
+      # a list of its own. Without one, or if it cannot be read, nothing is excepted.
+      - name: Fetch the current scan exceptions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/evidence/scan-exceptions.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/platform-factory/platform-workflows/contents/scan-exceptions/${GITHUB_REPOSITORY#*/}.json?ref=main" \
+            > "$list" || echo '[]' > "$list"
+
+      - name: Require a full inventory and block high or unscored findings
+        id: policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/evidence"
+          # A scanner that cannot read an image finds nothing wrong with it. So it must have seen both the
+          # system's own packages and the program's.
+          jq -e '.spdxVersion == "SPDX-2.3" and (.packages | length > 1)' image.spdx.json
+          jq -e '[.results[].packages[].package.ecosystem | test("^(Alpine|Debian|Ubuntu):")] | any and (all | not)' findings.json
+          count=$(jq '[.results[].packages[].vulnerabilities[]?] | length' findings.json)
+          if (( count == 0 )); then
+            test "$(cat findings.json.status)" = 0
+            test "$(cat image.spdx.json.status)" = 0
+          else
+            echo "::warning::OSV reported $count findings. Review the scan evidence."
+            # An exception counts only for its own package, with a reason, and for one of two causes.
+            # "expires": we accept it for now. The date is at most 30 days away.
+            # "fixed": the image and version that fixed it. The Dockerfile must use the same image, at that version
+            # or a newer one. This is for a program whose own version the scanner cannot read, so it reports
+            # everything ever found in it.
+            jq --rawfile base base.txt '
+              def parts: capture("^(?<image>.+):v?(?<version>[0-9]+[.][0-9]+[.][0-9]+)$")? // null
+                | if . then .version |= (split(".") | map(tonumber)) else null end;
+              (now | strftime("%Y-%m-%d")) as $today
+              | (now + 30 * 86400 | strftime("%Y-%m-%d")) as $latest
+              | ($base | parts) as $ours
+              | map(select((.reason | length > 0) and
+                  if has("fixed") then (.fixed | parts) as $fixed
+                    | $ours != null and $fixed != null and $fixed.image == $ours.image and $fixed.version <= $ours.version
+                  else .expires > $today and .expires <= $latest end))
+              ' scan-exceptions.json > active-exceptions.json
+            jq -r '.[] | "::warning::Active scan exception: \(.id) in \(.package), \(if has("fixed") then "fixed in " + .fixed else "until " + .expires end)"' active-exceptions.json
+            jq -e --slurpfile active active-exceptions.json '
+              all(.results[].packages[] | select(.vulnerabilities | length > 0);
+                .package as $found
+                | [$active[0][] | select(.package == $found.name and ((has("fixed") | not) or $found.version == "(devel)")) | .id] as $accepted
+                | ([.vulnerabilities[].id] - [.groups[].ids[]] | length == 0) and
+                  all(.groups[];
+                    ((.ids | length > 0) and (.ids - $accepted | length == 0)) or
+                    (.max_severity | tonumber | . >= 0 and . < 7)))' findings.json
+          fi
+
+      - name: Retain scan results even if policy blocks publication
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.event.repository.name }}-scan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Pass the checked image to a fresh runner
+        id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.event.repository.name }}-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # tests/image.sh belongs to the service. It gets the image's name, starts it the way a cluster would and fails if
+  # it does not work. It runs here, on a machine of its own, so it can stop a release but cannot change what was
+  # scanned or what gets published.
+  test:
+    needs: build
+    if: github.repository_owner == 'platform-factory' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.archive_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - name: Run the service's own test of the image
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker load --input "$RUNNER_TEMP/candidate/image.tar"
+          bash tests/image.sh "${GITHUB_REPOSITORY#*/}:$TAG"
+
+  publish:
+    needs: [build, test]
+    if: github.repository_owner == 'platform-factory' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+      attestations: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+      tag: ${{ needs.build.outputs.tag }}
+    env:
+      PROJECT: ${{ inputs.project }}
+      PROVIDER: ${{ inputs.provider }}
+      PUBLISHER: ${{ inputs.publisher }}
+      TAG: ${{ needs.build.outputs.tag }}
+      HOST: us-central1-docker.pkg.dev
+    steps:
+      - name: Validate destination and publisher identity
+        id: destination
+        env:
+          EXPECTED_PROJECT: ${{ vars.GCP_IMAGE_PROJECT }}
+          EXPECTED_PROVIDER: ${{ vars.GCP_IMAGE_PROVIDER }}
+          EXPECTED_PUBLISHER: ${{ vars.GCP_IMAGE_PUBLISHER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ && "$PROJECT" == "$EXPECTED_PROJECT" ]] || exit 1
+          [[ "$PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]] || exit 1
+          [[ "$PROVIDER" == "$EXPECTED_PROVIDER" && "$PUBLISHER" == "$EXPECTED_PUBLISHER" ]] || exit 1
+          [[ "$PUBLISHER" == "pf-image-publisher@$PROJECT.iam.gserviceaccount.com" ]] || exit 1
+          [[ "$TAG" =~ ^[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z$ && "$TAG" == "${GITHUB_SHA:0:12}-"* ]] || exit 1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.archive_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - name: Verify archive and tag without running caller code
+        env:
+          CHECKSUM: ${{ needs.build.outputs.checksum }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/candidate"
+          [[ "$CHECKSUM" =~ ^[a-f0-9]{64}$ ]] || exit 1
+          echo "$CHECKSUM  image.tar" | sha256sum --check -
+          docker load --input image.tar
+          name=${GITHUB_REPOSITORY#*/}
+          docker tag "$name:$TAG" "$HOST/$PROJECT/workloads/$name:$TAG"
+      - name: Obtain a short-lived publisher token through Workload Identity Federation
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ inputs.project }}
+          workload_identity_provider: ${{ inputs.provider }}
+          service_account: ${{ inputs.publisher }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Push and return the registry manifest digest
+        id: push
+        shell: bash
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/publish-auth"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'docker logout "$HOST" >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin "$HOST"
+          unset ACCESS_TOKEN
+          repo="$HOST/$PROJECT/workloads/${GITHUB_REPOSITORY#*/}"
+          docker push "$repo:$TAG" | tee "$RUNNER_TEMP/push.log"
+          digest=$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) .*$/\1/p' "$RUNNER_TEMP/push.log")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          printf 'image=%s@%s\ndigest=%s\n' "$repo" "$digest" "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Published `%s:%s` as `%s@%s`\n' "$repo" "$TAG" "$repo" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sign build provenance for the pushed manifest digest
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: us-central1-docker.pkg.dev/${{ inputs.project }}/workloads/${{ github.event.repository.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: false
+          create-storage-record: false
+      - name: Retain the signed bundle separately from the image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ github.event.repository.name }}-provenance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.provenance.outputs.bundle-path }}
+          if-no-files-found: error
+          retention-days: 90
