@@ -2,7 +2,25 @@
   {
     "id": "UBUNTU-CVE-2026-120664",
     "package": "openssl",
-    "reason": "No Ubuntu release has a fix. OpenSSL rates it low and Ubuntu medium: a crafted certificate can use up CPU time. Hello World serves plain HTTP and only checks certificates when it sends telemetry to the collector inside the cluster.",
+    "reason": "No Ubuntu release has a fix. OpenSSL rates it low and Ubuntu medium: a crafted certificate can use up CPU time. Hello World serves plain HTTP and opens no connections, so it never uses this code.",
     "expires": "2027-01-23"
+  },
+  {
+    "id": "UBUNTU-CVE-2026-107495",
+    "package": "openssl",
+    "reason": "No Ubuntu release has a fix, and Ubuntu has not scored it. With CCM encryption, part of a forged message can be accepted. Hello World serves plain HTTP and opens no connections, so it never uses this code.",
+    "expires": "2027-01-30"
+  },
+  {
+    "id": "UBUNTU-CVE-2026-136763",
+    "package": "openssl",
+    "reason": "No Ubuntu release has a fix, and Ubuntu has not scored it. With Russian GOST ciphers, a client can present a certificate that it doesn't own. Hello World serves plain HTTP and opens no connections, so it never uses this code.",
+    "expires": "2027-01-30"
+  },
+  {
+    "id": "UBUNTU-CVE-2026-72896",
+    "package": "openssl",
+    "reason": "No Ubuntu release has a fix, and Ubuntu has not scored it. With CCM encryption, a changed setting can weaken the encryption. Hello World serves plain HTTP and opens no connections, so it never uses this code.",
+    "expires": "2027-01-30"
   }
 ]
