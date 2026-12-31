@@ -1,0 +1,8 @@
+[
+  {
+    "id": "DSA-6572-1",
+    "package": "ca-certificates",
+    "reason": "Mimir 3.2.8 is the newest release and has an older list of the authorities that sign certificates. Mimir connects only to Google.",
+    "expires": "2027-01-28"
+  }
+]

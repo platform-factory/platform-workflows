@@ -1,8 +1,35 @@
 # Platform delivery workflows
 
-One workflow builds a container from its Dockerfile, tests it, scans it and publishes it. It supports Hello World only. Support for other services comes next. A signed builder for managed releases is [archived](https://github.com/platform-factory/platform-factory/blob/main/docs/production-controls.md).
+These workflows build a container from its Dockerfile, test it, scan it and publish it. A signed release needs no key that anyone could copy: Google trusts the workflow itself.
 
-## Publisher
+| Workflow | Who uses it |
+| --- | --- |
+| [publish-service.yml](.github/workflows/publish-service.yml) | Any service that platform-access lists. [How to use it](#publish-a-service) |
+| [publish-hello-world.yml](.github/workflows/publish-hello-world.yml) | [Hello World](#hello-world) only. It came first, and moves to the other one later. |
+
+A signed builder for managed releases is [archived](https://github.com/platform-factory/platform-factory/blob/main/docs/production-controls.md).
+
+## Publish a service
+
+The image is always named after the calling repository. There is no setting for it, so a service cannot publish under another one's name. Three jobs run one after the other, each on a new machine:
+
+1. **build** builds the Dockerfile for Linux amd64, scans the image and stops on a serious finding.
+2. **test** runs the service's own `tests/image.sh`, with the image's name as its one argument. The script starts the image the way a cluster would and fails if it does not work. It has a machine to itself, so it can stop a release but cannot change what was scanned or what gets published.
+3. **publish** signs in to Google, uploads the image and signs a record of where it came from. It runs no code of the service.
+
+To add a service:
+
+1. Give its repository a Dockerfile and a `tests/image.sh`.
+2. Copy the caller [below](#connect-the-caller), with `publish-service.yml` in place of `publish-hello-world.yml`, and set the three variables.
+3. Add the repository to `images/publish.yaml` in [platform-access](https://github.com/platform-factory/platform-access/tree/main/images). An administrator syncs it. Until then Google refuses the upload.
+
+### Findings in a packaged program
+
+Some services are a program someone else wrote, such as Grafana, with our settings added. We cannot fix a finding in it, only wait for its next version. So every service has its own list, `scan-exceptions/SERVICE.json`, and one service's exceptions never cover another. It has the same fields as [Hello World's](#accept-a-finding-for-a-limited-time), and one more choice. Instead of `expires`, an entry can say `fixed`: the image and version that fixed the problem, such as `docker.io/grafana/grafana:9.2.4`.
+
+That is for a program whose own version the scanner cannot read. It then reports every problem the program ever had. A `fixed` entry counts only if the Dockerfile builds on that image alone, at that version or a newer one, and the registry confirms that the version and the digest there belong together. It has no end date, because an old problem stays fixed.
+
+## Hello World
 
 [Publish Hello World](.github/workflows/publish-hello-world.yml) builds the
 `platform-factory/hello-world` Dockerfile for Linux amd64, checks both HTTP endpoints
@@ -131,7 +158,7 @@ Run the offline checks with Python 3, PyYAML, Bash, jq and actionlint installed.
 
 ```sh
 python3 -B -m unittest discover -s tests
-actionlint .github/workflows/publish-hello-world.yml
+actionlint .github/workflows/*.yml
 ```
 
 ## Verify provenance before a release
