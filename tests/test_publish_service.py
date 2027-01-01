@@ -94,6 +94,32 @@ class PublishServiceTest(unittest.TestCase):
         self.assertIn(": > no-settings.toml", scan)
         self.assertEqual(scan.count("osv-scanner scan image"), scan.count("osv-scanner scan image --config no-settings.toml "))
 
+    def test_a_published_run_is_not_published_again(self):
+        def job(name, conclusion, attempt=1):
+            return {"name": f"publish / {name}", "conclusion": conclusion, "run_attempt": attempt}
+
+        again = [job("build", None, 2), job("publish", None, 2)]
+        built, stopped = job("build", "success"), job("build", "failure")
+        for name, attempt, answer, allowed in (
+            ("first attempt, without asking", "1", None, True),
+            ("the scan stopped it", "2", [stopped, job("publish", "skipped"), *again], True),
+            ("publishing failed", "2", [built, job("publish", "failure"), *again], True),
+            ("already published", "2", [built, job("publish", "success"), *again], False),
+            ("published two attempts ago", "3", [built, job("publish", "success"), stopped, *again], False),
+            ("GitHub did not answer", "2", None, False),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                gh = Path(tmp) / "gh"
+                gh.write_text("#!/bin/sh\n" + ("exit 1\n" if answer is None else f"cat '{tmp}/jobs.json'\n"))
+                gh.chmod(0o755)
+                (Path(tmp) / "jobs.json").write_text(json.dumps({"jobs": answer}))
+                step = JOBS["build"]["steps"][0]
+                self.assertEqual(step["id"], "rerun")
+                done = subprocess.run(["bash", "-c", step["run"]], capture_output=True, env={
+                    "PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_RUN_ATTEMPT": attempt,
+                    "GITHUB_RUN_ID": "1", "GITHUB_REPOSITORY": "o/r"})
+                self.assertEqual(done.returncode == 0, allowed, done.stderr)
+
     def base_of(self, dockerfile, confirmed=True):
         """What the build step takes for the program's image. The registry is made up."""
         step = next(item for item in JOBS["build"]["steps"] if item.get("id") == "build")["run"]

@@ -37,6 +37,22 @@ jobs:
       checksum: ${{ steps.build.outputs.checksum }}
       tag: ${{ steps.build.outputs.tag }}
     steps:
+      # A second build of a commit that is already published would release another image under the same commit.
+      # A run that stopped before publishing, such as on a scan finding, can still run again.
+      - name: Refuse to publish the same run twice
+        id: rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then exit 0; fi
+          published=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" |
+            jq '[.jobs[] | select((.name | endswith("/ publish")) and .conclusion == "success")] | length')
+          if [[ "$published" != 0 ]]; then
+            echo "::error::This run has already published an image. To build again, merge a change."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -75,10 +91,13 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
+          # Without settings of our own, the scanner obeys an osv-scanner.toml that it finds in the service's
+          # checkout, and that file can hide findings.
+          : > no-settings.toml
           # Exit 1 means findings. Treat other nonzero codes as scanner errors.
           scan() {
             local rc=0
-            ./osv-scanner scan image --archive --all-packages --format "$1" --output-file "evidence/$2" image.tar || rc=$?
+            ./osv-scanner scan image --config no-settings.toml --archive --all-packages --format "$1" --output-file "evidence/$2" image.tar || rc=$?
             if (( rc > 1 )); then return "$rc"; fi
             echo "$rc" > "evidence/$2.status"
           }
