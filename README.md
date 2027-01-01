@@ -118,6 +118,10 @@ The run summary reports the full registry path, tag, and digest. Downstream jobs
 - `needs.publish.outputs.digest`: the `sha256:` value
 - `needs.publish.outputs.tag`: the first 12 characters of the source commit and the UTC build time, for example `a1b2c3d4e5f6-20260101T090000Z`
 
+A run publishes at most one image. If a run stops before it publishes, such as on a scan finding, you can re-run it. To build again after an image is published, merge a change.
+
+> **Caution:** Don't re-run all jobs of a run that published an image. The publisher refuses, but GitHub removes the scan evidence and bundle that the earlier attempt saved.
+
 Before you use the image in a release, [verify its provenance](#verify-provenance-before-a-release).
 
 ## Restrict publication
@@ -146,7 +150,7 @@ The `build` job has read access to the source. A separate runner verifies the ar
 
 ## Review a scan
 
-Both workflows use [OSV-Scanner](https://google.github.io/osv-scanner/usage/) on the saved image. Scanner errors and incomplete inventory stop publication. Unscored findings and severity scores of 7.0 or higher block publication unless a reviewed exception applies. Check application dependencies separately. The report covers only what the scanner detects in the image.
+Both workflows use [OSV-Scanner](https://google.github.io/osv-scanner/usage/) on the saved image. They ignore scanner settings in the service's repository. Scanner errors and incomplete inventory stop publication. Unscored findings and severity scores of 7.0 or higher block publication unless a reviewed exception applies. Check application dependencies separately. The report covers only what the scanner detects in the image.
 
 The following table shows the inventory that each workflow requires, in Software Package Data Exchange (SPDX) format and in the scan results:
 
