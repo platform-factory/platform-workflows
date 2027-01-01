@@ -186,7 +186,7 @@ actionlint .github/workflows/*.yml
 
 ## Verify provenance before a release
 
-The publisher signs the pushed manifest digest with GitHub artifact attestations. It also saves a separate bundle for 90 days. The `build` job still has only read access. The caller must grant `attestations: write`, and the federation condition must match its reviewed workflow pin.
+The publisher signs the pushed manifest digest with GitHub artifact attestations. It stores the signed record in the registry, attached to the image, so that a cluster can read it without asking GitHub. It also saves a separate bundle for 90 days. The `build` job still has only read access. The caller must grant `attestations: write`, and the federation condition must match its reviewed workflow pin.
 
 A push can succeed before signing fails. Reject a candidate if the workflow failed, the attestation is missing, or verification fails.
 

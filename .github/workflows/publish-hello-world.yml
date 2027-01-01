@@ -230,14 +230,29 @@ jobs:
           printf 'image=%s@%s\ndigest=%s\n' "$repo" "$digest" "$digest" >> "$GITHUB_OUTPUT"
           printf 'Published `%s:%s` as `%s@%s`\n' "$repo" "$TAG" "$repo" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
+      # The signing step also stores the signed record in the registry, attached to the image, so that a cluster
+      # can read it without asking GitHub. That step reads the registry sign-in only from the Docker file in the
+      # home folder, so this step writes it there. The token ends within 10 minutes of its start, and the step
+      # after signing removes the sign-in, whatever happened.
+      - name: Sign in to the registry for the signing step
+        shell: bash
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin "$HOST"
       - name: Sign build provenance for the pushed manifest digest
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: us-central1-docker.pkg.dev/${{ inputs.project }}/workloads/hello-world
           subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: false
+          push-to-registry: true
           create-storage-record: false
+      - name: Remove the registry sign-in
+        if: always()
+        shell: bash
+        run: docker logout "$HOST"
       - name: Retain the signed bundle separately from the image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

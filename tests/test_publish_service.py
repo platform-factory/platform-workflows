@@ -77,6 +77,18 @@ class PublishServiceTest(unittest.TestCase):
         inputs = yaml.load(TEXT, Loader=yaml.BaseLoader)["on"]["workflow_call"]["inputs"]
         self.assertEqual(set(inputs), {"project", "provider", "publisher"})
 
+    def test_signed_record_goes_in_the_registry(self):
+        push, sign_in, sign, sign_out, save = JOBS["publish"]["steps"][-5:]
+        self.assertEqual(push["id"], "push")
+        self.assertTrue(sign["uses"].startswith("actions/attest@"))
+        self.assertEqual(sign["with"]["subject-digest"], "${{ steps.push.outputs.digest }}")
+        self.assertEqual(sign["with"]["push-to-registry"], "true")
+        # The sign-in for that never outlives the signing step.
+        self.assertEqual(sign_in["env"], {"ACCESS_TOKEN": "${{ steps.auth.outputs.access_token }}"})
+        self.assertIn('docker login -u oauth2accesstoken --password-stdin "$HOST"', sign_in["run"])
+        self.assertEqual((sign_out["if"], sign_out["run"]), ("always()", 'docker logout "$HOST"'))
+        self.assertEqual(save["with"]["path"], "${{ steps.provenance.outputs.bundle-path }}")
+
     def test_scanner_ignores_settings_from_the_service(self):
         scan = "\n".join(step.get("run", "") for step in JOBS["build"]["steps"])
         self.assertIn(": > no-settings.toml", scan)

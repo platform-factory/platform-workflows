@@ -44,12 +44,17 @@ class WorkflowTest(unittest.TestCase):
     def test_provenance_binds_pushed_digest(self):
         job = JOBS["publish"]
         self.assertEqual(job["permissions"]["attestations"], "write")
-        push, sign, save = job["steps"][-3:]
+        push, sign_in, sign, sign_out, save = job["steps"][-5:]
         self.assertEqual(push["id"], "push")
         self.assertTrue(sign["uses"].startswith("actions/attest@"))
         self.assertEqual(sign["with"]["subject-digest"], "${{ steps.push.outputs.digest }}")
         self.assertEqual(sign["with"]["subject-name"],
                          "us-central1-docker.pkg.dev/${{ inputs.project }}/workloads/hello-world")
+        # The record goes in the registry too, and the sign-in for that never outlives the signing step.
+        self.assertEqual(sign["with"]["push-to-registry"], "true")
+        self.assertEqual(sign_in["env"], {"ACCESS_TOKEN": "${{ steps.auth.outputs.access_token }}"})
+        self.assertIn('docker login -u oauth2accesstoken --password-stdin "$HOST"', sign_in["run"])
+        self.assertEqual((sign_out["if"], sign_out["run"]), ("always()", 'docker logout "$HOST"'))
         self.assertEqual(save["with"]["path"], "${{ steps.provenance.outputs.bundle-path }}")
         self.assertEqual(save["with"]["if-no-files-found"], "error")
 
